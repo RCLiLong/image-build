@@ -1,0 +1,164 @@
+"""SQLite 存储（用户 + 构建记录），线程安全（单连接 + 全局锁）。"""
+import sqlite3
+import threading
+from datetime import datetime
+
+from . import config
+
+LOCK = threading.RLock()
+_conn: sqlite3.Connection | None = None
+
+
+def now() -> str:
+    """服务器本地时间（容器内时区由 TZ 环境变量控制）。"""
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _connect() -> None:
+    global _conn
+    _conn = sqlite3.connect(str(config.DB_PATH), check_same_thread=False)
+    _conn.row_factory = sqlite3.Row
+    _conn.execute("PRAGMA journal_mode=WAL")
+    _conn.execute("PRAGMA busy_timeout=5000")
+
+
+def query(sql: str, params: tuple = ()) -> list[dict]:
+    with LOCK:
+        rows = _conn.execute(sql, params).fetchall()
+        return [dict(r) for r in rows]
+
+
+def query_one(sql: str, params: tuple = ()) -> dict | None:
+    with LOCK:
+        row = _conn.execute(sql, params).fetchone()
+        return dict(row) if row else None
+
+
+def execute(sql: str, params: tuple = ()) -> int:
+    with LOCK:
+        cur = _conn.execute(sql, params)
+        _conn.commit()
+        return cur.lastrowid
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users(
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    username    TEXT UNIQUE NOT NULL,
+    pw_hash     TEXT NOT NULL,
+    role        TEXT NOT NULL DEFAULT 'user',
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    created_at  TEXT NOT NULL,
+    created_by  TEXT NOT NULL DEFAULT 'system'
+);
+CREATE TABLE IF NOT EXISTS builds(
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL,
+    username    TEXT NOT NULL,
+    repo        TEXT NOT NULL,
+    tag         TEXT NOT NULL,
+    base_image  TEXT NOT NULL,
+    packages    TEXT NOT NULL DEFAULT '[]',
+    spec        TEXT NOT NULL,
+    dockerfile  TEXT,
+    status      TEXT NOT NULL DEFAULT 'queued',
+    push_status TEXT NOT NULL DEFAULT '',
+    log         TEXT NOT NULL DEFAULT '',
+    error       TEXT,
+    created_at  TEXT NOT NULL,
+    started_at  TEXT,
+    finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS settings(
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_builds_user ON builds(user_id);
+CREATE INDEX IF NOT EXISTS idx_builds_status ON builds(status);
+"""
+
+
+def init_db(hash_password_fn) -> None:
+    """建表 + 种子账号 + 重置服务重启前的中断构建。只在应用启动时调用一次。"""
+    _connect()
+    with LOCK:
+        _conn.executescript(_SCHEMA)
+        _conn.commit()
+
+    # 服务重启：未完成的构建标记为失败
+    execute(
+        "UPDATE builds SET status='failed', error='服务重启导致构建中断', "
+        "finished_at=? WHERE status IN ('queued','running')",
+        (now(),),
+    )
+
+    count = query_one("SELECT COUNT(*) AS c FROM users")["c"]
+    if count == 0:
+        for username, password, role in (
+            (config.ADMIN_USER, config.ADMIN_PASSWORD, "admin"),
+            (config.NORMAL_USER, config.NORMAL_PASSWORD, "user"),
+        ):
+            execute(
+                "INSERT INTO users(username, pw_hash, role, enabled, created_at, created_by) "
+                "VALUES(?,?,?,?,?,?)",
+                (username, hash_password_fn(password), role, 1, now(), "system"),
+            )
+
+
+# ---------- 用户 ----------
+def get_user_by_name(username: str) -> dict | None:
+    return query_one("SELECT * FROM users WHERE username=?", (username,))
+
+
+def get_user(user_id: int) -> dict | None:
+    return query_one("SELECT * FROM users WHERE id=?", (user_id,))
+
+
+def user_public(u: dict) -> dict:
+    return {
+        "id": u["id"],
+        "username": u["username"],
+        "role": u["role"],
+        "enabled": bool(u["enabled"]),
+        "created_at": u["created_at"],
+        "created_by": u["created_by"],
+    }
+
+
+# ---------- 设置（平台设置页） ----------
+def get_setting(key: str, default: str | None = None) -> str | None:
+    row = query_one("SELECT value FROM settings WHERE key=?", (key,))
+    return row["value"] if row else default
+
+
+def set_setting(key: str, value: str) -> None:
+    execute(
+        "INSERT INTO settings(key, value, updated_at) VALUES(?,?,?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+        (key, value, now()),
+    )
+
+
+def get_all_settings() -> dict:
+    return {r["key"]: r["value"] for r in query("SELECT key, value FROM settings")}
+
+
+def effective_registry_addr() -> str:
+    """推送/拉取显示与实际 push 使用的 registry 地址（DB 设置优先）。"""
+    return (get_setting("registry_addr") or "").strip() or config.REGISTRY_PUSH_ADDR
+
+
+def effective_platform_url() -> str:
+    return (get_setting("platform_url") or "").strip()
+
+
+def effective_ui_url() -> str:
+    return (get_setting("ui_url") or "").strip()
+
+
+# ---------- 构建 ----------
+BUILD_PUBLIC_COLS = (
+    "id, user_id, username, repo, tag, base_image, packages, status, "
+    "push_status, error, created_at, started_at, finished_at"
+)

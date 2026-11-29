@@ -1,0 +1,265 @@
+{
+ "cats": {
+  "base": "基础库",
+  "shell": "Shell 与文本",
+  "net": "网络工具",
+  "sec": "安全与证书",
+  "proc": "进程与权限",
+  "dev": "开发工具",
+  "runtime": "运行时与数据库"
+ },
+ "items": {
+  "wolfi-baselayout": {
+   "zh": "Wolfi 基础文件布局",
+   "cat": "base"
+  },
+  "busybox": {
+   "zh": "BusyBox 精简 Unix 工具集",
+   "cat": "base"
+  },
+  "glibc": {
+   "zh": "GNU C 标准库",
+   "cat": "base"
+  },
+  "glibc-locale-posix": {
+   "zh": "glibc POSIX locale 数据",
+   "cat": "base"
+  },
+  "ca-certificates-bundle": {
+   "zh": "CA 根证书包",
+   "cat": "base"
+  },
+  "tzdata": {
+   "zh": "IANA 时区数据",
+   "cat": "base"
+  },
+  "zlib": {
+   "zh": "zlib 压缩库",
+   "cat": "base"
+  },
+  "bash": {
+   "zh": "Bash Shell",
+   "cat": "shell"
+  },
+  "zsh": {
+   "zh": "Zsh Shell",
+   "cat": "shell"
+  },
+  "coreutils": {
+   "zh": "GNU coreutils 基础命令",
+   "cat": "shell"
+  },
+  "findutils": {
+   "zh": "find/xargs 查找工具",
+   "cat": "shell"
+  },
+  "diffutils": {
+   "zh": "diff/patch 工具",
+   "cat": "shell"
+  },
+  "sed": {
+   "zh": "GNU sed 流编辑器",
+   "cat": "shell"
+  },
+  "gawk": {
+   "zh": "GNU awk 文本处理",
+   "cat": "shell"
+  },
+  "grep": {
+   "zh": "GNU grep 文本搜索",
+   "cat": "shell"
+  },
+  "gzip": {
+   "zh": "gzip 压缩工具",
+   "cat": "shell"
+  },
+  "xz": {
+   "zh": "xz/LZMA 压缩工具",
+   "cat": "shell"
+  },
+  "bzip2": {
+   "zh": "bzip2 压缩工具",
+   "cat": "shell"
+  },
+  "less": {
+   "zh": "less 分页查看器",
+   "cat": "shell"
+  },
+  "nano": {
+   "zh": "nano 轻量编辑器",
+   "cat": "shell"
+  },
+  "vim": {
+   "zh": "Vim 编辑器",
+   "cat": "shell"
+  },
+  "file": {
+   "zh": "文件类型识别工具",
+   "cat": "shell"
+  },
+  "curl": {
+   "zh": "curl 传输工具",
+   "cat": "net"
+  },
+  "wget": {
+   "zh": "wget 下载工具",
+   "cat": "net"
+  },
+  "openssh-client": {
+   "zh": "OpenSSH 客户端 (ssh/scp)",
+   "cat": "net"
+  },
+  "openssh-keygen": {
+   "zh": "OpenSSH 密钥生成",
+   "cat": "net"
+  },
+  "openssh": {
+   "zh": "OpenSSH 客户端 + 服务端",
+   "cat": "net"
+  },
+  "iproute2": {
+   "zh": "ip/ss 网络工具",
+   "cat": "net"
+  },
+  "iptables": {
+   "zh": "iptables 防火墙规则",
+   "cat": "net"
+  },
+  "bind-tools": {
+   "zh": "dig/nslookup DNS 工具",
+   "cat": "net"
+  },
+  "socat": {
+   "zh": "socat 多用途中继",
+   "cat": "net"
+  },
+  "netcat-openbsd": {
+   "zh": "netcat (OpenBSD 变体)",
+   "cat": "net"
+  },
+  "tcpdump": {
+   "zh": "tcpdump 抓包工具",
+   "cat": "net"
+  },
+  "rsync": {
+   "zh": "rsync 文件同步",
+   "cat": "net"
+  },
+  "openssl": {
+   "zh": "OpenSSL 加密套件",
+   "cat": "sec"
+  },
+  "gnupg": {
+   "zh": "GnuPG 加密与签名",
+   "cat": "sec"
+  },
+  "tini": {
+   "zh": "tini 容器最小 init (PID 1)",
+   "cat": "proc"
+  },
+  "su-exec": {
+   "zh": "su-exec 降权执行工具",
+   "cat": "proc"
+  },
+  "shadow": {
+   "zh": "useradd/passwd 用户与密码工具",
+   "cat": "proc"
+  },
+  "sudo": {
+   "zh": "sudo 权限提升",
+   "cat": "proc"
+  },
+  "cronie": {
+   "zh": "cron 定时任务",
+   "cat": "proc"
+  },
+  "logrotate": {
+   "zh": "日志轮转工具",
+   "cat": "proc"
+  },
+  "docker-cli": {
+   "zh": "Docker CLI 客户端",
+   "cat": "proc"
+  },
+  "git": {
+   "zh": "Git 版本控制",
+   "cat": "dev"
+  },
+  "git-lfs": {
+   "zh": "Git LFS 大文件支持",
+   "cat": "dev"
+  },
+  "jq": {
+   "zh": "JSON 命令行处理器",
+   "cat": "dev"
+  },
+  "yq": {
+   "zh": "YAML/JSON 命令行处理器",
+   "cat": "dev"
+  },
+  "python-3.12": {
+   "zh": "Python 3.12 运行时",
+   "cat": "runtime"
+  },
+  "nodejs-20": {
+   "zh": "Node.js 20 运行时 (LTS)",
+   "cat": "runtime"
+  },
+  "go-1.24": {
+   "zh": "Go 1.24 工具链",
+   "cat": "runtime"
+  },
+  "openjdk-17": {
+   "zh": "OpenJDK 17 运行时",
+   "cat": "runtime"
+  },
+  "ruby-3.3": {
+   "zh": "Ruby 3.3 运行时",
+   "cat": "runtime"
+  },
+  "php-8.3": {
+   "zh": "PHP 8.3 运行时",
+   "cat": "runtime"
+  },
+  "build-base": {
+   "zh": "C/C++ 编译基础包组",
+   "cat": "runtime"
+  },
+  "gcc-12": {
+   "zh": "GCC 12 编译器",
+   "cat": "runtime"
+  },
+  "nginx-mainline": {
+   "zh": "Nginx (mainline) Web 服务器",
+   "cat": "runtime"
+  },
+  "caddy": {
+   "zh": "Caddy Web 服务器",
+   "cat": "runtime"
+  },
+  "haproxy-3.4": {
+   "zh": "HAProxy 3.4 负载均衡",
+   "cat": "runtime"
+  },
+  "memcached": {
+   "zh": "Memcached 缓存服务",
+   "cat": "runtime"
+  },
+  "valkey-9.1": {
+   "zh": "Valkey 9.1 (Redis 兼容)",
+   "cat": "runtime"
+  },
+  "postgresql-13": {
+   "zh": "PostgreSQL 13 数据库",
+   "cat": "runtime"
+  },
+  "mysql-9.1": {
+   "zh": "MySQL 9.1 数据库",
+   "cat": "runtime"
+  },
+  "supervisor": {
+   "zh": "Supervisor 进程管理",
+   "cat": "runtime"
+  }
+ }
+}

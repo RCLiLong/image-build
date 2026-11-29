@@ -1,0 +1,16 @@
+# 运行时数据（SQLite、JWT 密钥、构建上下文、Registry 存储）
+data/
+
+# 本地部署/测试脚手架（含凭据，严禁入库）
+_deploy/
+_scratch/
+
+# 本地环境配置
+.env
+
+# Python
+__pycache__/
+*.pyc
+
+# 打包产物
+*.tar.gz

@@ -1,0 +1,10 @@
+node_modules
+_scratch
+data
+__pycache__
+*.pyc
+.git
+.gitignore
+.env
+*.md
+docker-compose.yaml

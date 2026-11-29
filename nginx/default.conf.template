@@ -1,0 +1,42 @@
+# Wolfi Image Builder · 前端聚合（由 nginx 官方镜像 envsubst 渲染，变量：FRONT_DOMAIN）
+# 单端口聚合：/ 平台 · /v2 Registry API · /ui Registry 浏览器
+server {
+    listen 80;
+    server_name ${FRONT_DOMAIN};
+
+    # registry 层推送不限制体积
+    client_max_body_size 0;
+    proxy_http_version 1.1;
+
+    # ---------- 平台 Web ----------
+    location / {
+        proxy_pass http://web:8000;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $http_host;
+    }
+
+    # ---------- Docker Registry v2（push / pull / API）----------
+    location /v2/ {
+        proxy_pass http://registry:5000;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $http_host;
+        # 大层上传：关闭缓冲，边收边转
+        proxy_request_buffering off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+    }
+
+    # ---------- Registry UI（joxit，其静态资源为相对路径）----------
+    location /ui/ {
+        proxy_pass http://registry-ui:80/;
+        proxy_set_header Host $http_host;
+    }
+
+    access_log off;
+}

@@ -1,0 +1,99 @@
+# Wolfi Image Builder —— 基于 Wolfi 的 Docker 镜像构建平台
+# 架构：nginx 单端口聚合入口 → web 平台(/) + registry(/v2) + registry-ui(/ui)
+#       用户可在最外层（如 1Panel/openresty）配置域名与 HTTPS，反代到本层入口。
+name: wolfi-image-builder
+
+services:
+  # ---------- 单端口聚合入口 ----------
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: wolfi-builder-nginx
+    restart: unless-stopped
+    ports:
+      # 唯一对外端口（80 被占用时可改 .env：FRONT_PORT=8080）
+      - "${FRONT_PORT:-8080}:80"
+    environment:
+      # 域名（可选）：留空 _ 表示响应任意 Host；有域名时写入 .env 即可
+      FRONT_DOMAIN: ${FRONT_DOMAIN:-_}
+    volumes:
+      - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    depends_on:
+      - web
+      - registry
+      - registry-ui
+
+  web:
+    build:
+      context: .
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}
+    image: wolfi-image-builder:latest
+    container_name: wolfi-builder-web
+    restart: unless-stopped
+    # 不再直接对外，统一经 nginx 入口
+    environment:
+      # 种子账号（首次启动且用户表为空时创建，之后请在页面改密码）
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin123}
+      NORMAL_USER: ${NORMAL_USER:-user}
+      NORMAL_PASSWORD: ${NORMAL_PASSWORD:-user123}
+      JWT_SECRET: ${JWT_SECRET:-}
+      # 平台内访问 Registry（走 compose 内部网络）
+      REGISTRY_INTERNAL: http://registry:5000
+      # docker push 的目标地址（由宿主机 Docker 引擎解析）。
+      # 默认 localhost（FRONT_PORT=80 时）；FRONT_PORT 非 80 请设为 localhost:<端口>
+      # 使用自有域名时可在「平台设置」页覆盖，无需重启。
+      REGISTRY_PUSH_ADDR: ${REGISTRY_PUSH_ADDR:-localhost}
+      # Registry UI 展示地址，留空则前端自动用 当前域名 + /ui/
+      REGISTRY_UI_URL: ${REGISTRY_UI_URL:-}
+      BUILD_TIMEOUT: ${BUILD_TIMEOUT:-1800}
+      MAX_WORKERS: ${MAX_WORKERS:-2}
+      # 平台内显示/记录的时区
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      # 调用宿主机 Docker 引擎执行 docker build / push
+      - /var/run/docker.sock:/var/run/docker.sock
+      # SQLite 数据库、JWT 密钥、构建上下文、下发配置（registry-config.env）
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  registry:
+    # 定制镜像：按 ./data/registry-config.env 生成存储配置
+    # 后端可选：filesystem（默认） / s3（对象存储，支持「中转 / 直连」两种模式）
+    build: ./registry
+    image: wolfi-builder-registry:latest
+    container_name: wolfi-builder-registry
+    restart: unless-stopped
+    volumes:
+      # 只读挂载 data 目录，读取平台下发的 registry-config.env
+      - ./data:/data:ro
+      # filesystem 后端的存储位置（s3 后端时不使用）
+      - ./data/registry:/var/lib/registry
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5000/v2/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  registry-ui:
+    image: joxit/docker-registry-ui:2.6.0
+    container_name: wolfi-builder-registry-ui
+    restart: unless-stopped
+    environment:
+      SINGLE_REGISTRY: "true"
+      REGISTRY_TITLE: "Wolfi Builder · 私有镜像仓库"
+      # 由 UI 容器内的 nginx 反向代理 /v2 到 registry（供 /ui/ 相对请求使用）
+      NGINX_PROXY_PASS_URL: http://registry:5000
+      NGINX_RESOLVER: 127.0.0.11
+      DELETE_IMAGES: "true"
+      SHOW_CONTENT_DIGEST: "true"
+      SHOW_CATALOG_NB_TAGS: "true"
+      REGISTRY_SECURED: "false"
+    depends_on:
+      - registry
