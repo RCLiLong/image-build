@@ -1,7 +1,7 @@
 """认证与公共配置路由。"""
 from fastapi import APIRouter, Depends, HTTPException
 
-from . import auth, config, db, packages
+from . import auth, config, db, ops, packages
 from .schemas import LoginIn, PasswordChangeIn
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -13,11 +13,14 @@ def _user_out(user: dict) -> dict:
 
 @router.post("/login")
 def login(body: LoginIn):
-    user = db.get_user_by_name(body.username.strip())
-    if user is None or not auth.verify_password(body.password, user["pw_hash"]):
+    user = auth.verify_credentials(body.username, body.password)
+    if user is None:
+        exists = db.get_user_by_name(body.username.strip())
+        if exists is not None and not exists["enabled"]:
+            raise HTTPException(status_code=403, detail="账号已被禁用，请联系管理员")
         raise HTTPException(status_code=401, detail="用户名或密码错误")
-    if not user["enabled"]:
-        raise HTTPException(status_code=403, detail="账号已被禁用，请联系管理员")
+    if user["username"] == db.SERVICE_USER:
+        raise HTTPException(status_code=403, detail="该账号仅用于平台内部推送")
     return {"token": auth.create_token(user), "user": _user_out(user)}
 
 
@@ -55,6 +58,8 @@ def get_config(user: dict = Depends(auth.get_current_user)):
         "platform_url": db.effective_platform_url(),
         # Registry UI 地址（可为空 = 前端自动用 当前地址 + /ui/）
         "registry_ui_url": db.effective_ui_url(),
+        # Registry UI 容器是否启用（可选组件，默认关闭）
+        "ui_available": ops.registry_ui_available(),
         "build_timeout": config.BUILD_TIMEOUT,
         "max_workers": config.MAX_WORKERS,
         "package_total": packages.total(),

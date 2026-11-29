@@ -20,7 +20,7 @@ services:
     depends_on:
       - web
       - registry
-      - registry-ui
+      # 注意：registry-ui 是可选组件（profile: ui），不列入依赖，否则会被自动拉起
 
   web:
     build:
@@ -82,8 +82,10 @@ services:
       start_period: 5s
 
   registry-ui:
+    # 可选组件：默认不启动。启用：docker compose --profile ui up -d registry-ui
     image: joxit/docker-registry-ui:2.6.0
     container_name: wolfi-builder-registry-ui
+    profiles: ["ui"]
     restart: unless-stopped
     environment:
       SINGLE_REGISTRY: "true"

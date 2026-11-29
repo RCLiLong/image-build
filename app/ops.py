@@ -174,3 +174,24 @@ def registry_runtime_state() -> dict:
         "container": container_status(config.REGISTRY_CONTAINER),
         "ping": registry_api.ping(),
     }
+
+
+_UI_CACHE = {"ts": 0.0, "available": False}
+
+
+def registry_ui_available(ttl: float = 20.0) -> bool:
+    """探测 Registry UI 容器是否启用（默认不启动，可 docker compose --profile ui 开）。"""
+    import urllib.request
+
+    now_ts = time.time()
+    if now_ts - _UI_CACHE["ts"] < ttl:
+        return _UI_CACHE["available"]
+    ok = False
+    try:
+        req = urllib.request.Request(config.REGISTRY_UI_INTERNAL + "/", method="HEAD")
+        with urllib.request.urlopen(req, timeout=2) as resp:
+            ok = 200 <= resp.status < 400
+    except Exception:  # noqa: BLE001
+        ok = False
+    _UI_CACHE.update(ts=now_ts, available=ok)
+    return ok

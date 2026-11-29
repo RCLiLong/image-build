@@ -116,8 +116,16 @@ code { font-family: var(--mono); font-size: 12.5px; background: #eef1f5; padding
 .brand-mini {
   display: flex; align-items: center; gap: 8px; font-weight: 700; color: #fff;
   padding: 18px 18px 14px; font-size: 15px; letter-spacing: .3px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .brand-mini .brand-logo { font-size: 20px; }
+.brand-logo.img, .brand-logo.big.img {
+  width: 26px; height: 26px; object-fit: contain; border-radius: 6px; display: inline-block;
+}
+.brand-logo.big.img { width: 64px; height: 64px; border-radius: 12px; }
+.ui-off { color: #6b7787; font-size: 12.5px; }
+.sidebar-foot .foot-mail { margin-top: 6px; }
+.sidebar-foot .foot-mail a { color: #6b7787; font-size: 12px; }
 .nav { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; flex: 1; }
 .nav-item {
   display: flex; align-items: center; gap: 10px; padding: 9px 12px;

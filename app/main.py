@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import auth, builder, config, db, packages
+from .routes_access import router as access_router
 from .routes_auth import config_router, router as auth_router
 from .routes_builds import router as builds_router
 from .routes_registry import router as registry_router
@@ -36,6 +37,7 @@ app.include_router(users_router)
 app.include_router(builds_router)
 app.include_router(registry_router)
 app.include_router(settings_router)
+app.include_router(access_router)
 
 
 @app.get("/api/health")

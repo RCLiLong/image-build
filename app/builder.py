@@ -227,6 +227,31 @@ def _canceled(build_id: int) -> bool:
     return row is not None and row["status"] == "canceled"
 
 
+def _service_login(push_addr: str, writer) -> None:
+    """用内置服务账号登录 registry（拉取鉴权开启后推送也需要登录）。"""
+    pwd = db.get_setting(db.SERVICE_PASS_KEY)
+    if not pwd:
+        return
+    try:
+        proc = subprocess.run(
+            ["docker", "login", push_addr, "-u", db.SERVICE_USER, "--password-stdin"],
+            input=pwd, capture_output=True, text=True, timeout=90,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip()[:200]
+            writer.add(f"[!] docker login 失败（推送可能被拒绝）：{detail}")
+    except (OSError, subprocess.TimeoutExpired) as e:  # noqa: BLE001
+        writer.add(f"[!] docker login 异常：{e}")
+
+
+def _service_logout(push_addr: str) -> None:
+    try:
+        subprocess.run(["docker", "logout", push_addr],
+                       capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def run_build(build_id: int) -> None:
     row = db.query_one("SELECT * FROM builds WHERE id=?", (build_id,))
     if row is None:
@@ -334,6 +359,9 @@ def run_build(build_id: int) -> None:
             writer.add("[i] 未启用推送（镜像保留在构建机本地）")
         else:
             set_push("pushing")
+            # 拉取鉴权开启时，推送同样需要登录：用内置服务账号
+            push_addr = db.effective_registry_addr()
+            _service_login(push_addr, writer)
             push_cmd = ["docker", "push", full_tag]
             writer.add("$ " + " ".join(push_cmd))
             try:
@@ -361,6 +389,8 @@ def run_build(build_id: int) -> None:
             except FileNotFoundError:
                 set_push("failed")
                 writer.add("[!] 推送失败：未找到 docker CLI")
+            finally:
+                _service_logout(push_addr)
 
         if _canceled(build_id):
             return  # 推送期间被取消

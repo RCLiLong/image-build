@@ -74,9 +74,17 @@ CREATE TABLE IF NOT EXISTS settings(
     value      TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS repo_access(
+    name       TEXT PRIMARY KEY,
+    is_public  INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_builds_user ON builds(user_id);
 CREATE INDEX IF NOT EXISTS idx_builds_status ON builds(status);
 """
+
+SERVICE_USER = "__builder__"
+SERVICE_PASS_KEY = "service_user_password"
 
 
 def init_db(hash_password_fn) -> None:
@@ -104,6 +112,63 @@ def init_db(hash_password_fn) -> None:
                 "VALUES(?,?,?,?,?,?)",
                 (username, hash_password_fn(password), role, 1, now(), "system"),
             )
+
+    # 内置服务账号：供平台构建管道 docker login 推送（不出现在用户列表）
+    import secrets
+
+    if get_user_by_name(SERVICE_USER) is None:
+        service_pwd = secrets.token_urlsafe(24)
+        set_setting(SERVICE_PASS_KEY, service_pwd)
+        execute(
+            "INSERT INTO users(username, pw_hash, role, enabled, created_at, created_by) "
+            "VALUES(?,?,?,?,?,?)",
+            (SERVICE_USER, hash_password_fn(service_pwd), "user", 1, now(), "system"),
+        )
+    elif not get_setting(SERVICE_PASS_KEY):
+        # 账号存在但密码丢失（如手工插入），重新生成并同步
+        service_pwd = secrets.token_urlsafe(24)
+        set_setting(SERVICE_PASS_KEY, service_pwd)
+        execute(
+            "UPDATE users SET pw_hash=? WHERE username=?",
+            (hash_password_fn(service_pwd), SERVICE_USER),
+        )
+
+
+# ---------- 仓库访问控制 ----------
+def is_repo_public(name: str) -> bool:
+    row = query_one("SELECT is_public FROM repo_access WHERE name=?", (name,))
+    return bool(row and row["is_public"])
+
+
+def set_repo_public(name: str, public: bool) -> None:
+    execute(
+        "INSERT INTO repo_access(name, is_public, updated_at) VALUES(?,?,?) "
+        "ON CONFLICT(name) DO UPDATE SET is_public=excluded.is_public, "
+        "updated_at=excluded.updated_at",
+        (name, 1 if public else 0, now()),
+    )
+
+
+def get_repo_access_map() -> dict[str, bool]:
+    return {r["name"]: bool(r["is_public"]) for r in query("SELECT name, is_public FROM repo_access")}
+
+
+# ---------- 品牌设置 ----------
+BRAND_DEFAULTS = {
+    "brand_title": "Wolfi 镜像构建平台",
+    "brand_logo": "",
+    "brand_background": "",
+    "brand_contact_email": "",
+}
+
+
+def get_branding() -> dict:
+    out = dict(BRAND_DEFAULTS)
+    for k in BRAND_DEFAULTS:
+        v = get_setting(k)
+        if v is not None:
+            out[k] = v
+    return out
 
 
 # ---------- 用户 ----------

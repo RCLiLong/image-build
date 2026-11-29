@@ -36,7 +36,8 @@ def _guard_last_admin(target: dict, new_role: str | None, new_enabled: bool) -> 
 @router.get("")
 def list_users():
     rows = db.query(
-        "SELECT * FROM users ORDER BY (role='admin') DESC, id ASC"
+        "SELECT * FROM users WHERE username != ? ORDER BY (role='admin') DESC, id ASC",
+        (db.SERVICE_USER,),
     )
     return [db.user_public(r) for r in rows]
 

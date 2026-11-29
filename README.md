@@ -167,7 +167,53 @@ docker pull <主机>:8080/myapp:latest
 
 ---
 
-## 五、账号与权限
+## 五、拉取鉴权与公开仓库（默认私有）
+
+Registry **默认要求登录才能拉取**，账号就是平台账号（无需另建 registry 账号）：
+
+```bash
+docker login localhost:8080 -u <平台用户名> -p <平台密码>   # 或交互式输入
+docker pull localhost:8080/myapp:latest
+```
+
+管理员可以在「镜像仓库」页把**某个仓库设为公开**（匿名可拉取）：
+
+- 🔒 **私有**（默认）：拉动必须登录；
+- 🔓 **公开**：`docker pull` 无需登录，但**推送永远需要登录**（公开只放宽读权限）；
+- 平台用户登录后即可拉取全部仓库；`/v2/_catalog` 等目录接口匿名访问返回 401。
+
+实现方式：nginx 用 `auth_request` 把 `/v2/`、`/ui/` 的每个请求交给平台
+`/api/docker-auth` 校验（Basic 认证 + 公开仓库判定），registry 容器本身不暴露端口。
+平台自身的构建推送由内置服务账号（`__builder__`，不可网页登录、不出现在用户列表）自动完成。
+
+> 匿名拉取公开仓库示例：`docker pull <主机>:8080/公开仓库:tag`（无 `docker login` 也可）。
+
+## 六、品牌定制（Logo / 背景 / 联系邮箱）
+
+管理员 →「⚙️ 平台设置」→ **品牌设置**，保存后立即生效（无需重启）：
+
+| 设置项 | 说明 |
+| --- | --- |
+| 品牌名称 | 登录页标题、侧栏名称 |
+| Logo 图片地址 | 支持 http(s) 图片或 `data:image/...;base64`；留空用默认 🐺 |
+| 登录页背景图 | 留空用默认渐变；填图片地址即作为登录页背景 |
+| 联系邮箱 | 显示在登录页底部与侧栏，点击可发邮件 |
+
+## 七、Registry UI 是可选组件（默认不启动）
+
+平台自带的「镜像仓库」页面已覆盖浏览/复制/删除，**joxit Registry UI 默认不启动**：
+
+```bash
+# 启用（可选）
+docker compose --profile ui up -d registry-ui
+# 关闭
+docker compose --profile ui stop registry-ui && docker rm wolfi-builder-registry-ui
+```
+
+- 启用后侧栏出现「🪟 Registry UI」入口（`/ui/`，同样需要平台账号登录）；
+- 未启用时访问 `/ui/` 会显示引导页，侧栏标注「未启用」，不影响平台正常使用。
+
+## 八、账号与权限
 
 | 能力 | 普通用户 | 管理员 |
 | --- | --- | --- |
@@ -176,7 +222,8 @@ docker pull <主机>:8080/myapp:latest
 | 浏览私有 Registry / 复制拉取命令 | ✅ | ✅ |
 | 删除 Registry 中的镜像标签 | ❌ | ✅ |
 | 用户管理（创建/禁用/重置密码/删除/改角色） | ❌ | ✅ |
-| 平台设置（域名/对象存储） | ❌ | ✅ |
+| 平台设置（域名/对象存储/品牌） | ❌ | ✅ |
+| 设置仓库公开（匿名可拉） | ❌ | ✅ |
 | 删除构建记录 | 自己的 | 任意 |
 
 安全兜底（服务端强制）：
@@ -188,7 +235,7 @@ docker pull <主机>:8080/myapp:latest
 
 ---
 
-## 六、配置说明
+## 九、配置说明
 
 所有配置通过环境变量注入（见 `.env.example`，未配置时用默认值）：
 
@@ -217,7 +264,7 @@ B 的 Docker 需要（plain HTTP registry）：
 
 ---
 
-## 七、常用运维命令
+## 十、常用运维命令
 
 ```bash
 docker compose logs -f web          # 看平台日志
@@ -238,7 +285,7 @@ docker builder prune -f
 
 ---
 
-## 八、国内网络与常见问题
+## 十一、国内网络与常见问题
 
 - **拉取 `cgr.dev` 基础镜像慢/失败**：构建页面把基础镜像切换为
   `chainguard/wolfi-base:latest`（Docker Hub 源），或给 Docker 配置代理。
@@ -250,7 +297,7 @@ docker builder prune -f
 
 ---
 
-## 九、安全须知
+## 十二、安全须知
 
 本平台面向**内网/开发环境**设计，请勿直接暴露到公网：
 
@@ -261,7 +308,7 @@ docker builder prune -f
 
 ---
 
-## 十、目录结构
+## 十三、目录结构
 
 ```
 image-build/
@@ -285,7 +332,8 @@ image-build/
 │   ├── curated.json        # 常用推荐组件（中文标注，63 个）
 │   ├── builder.py          # Dockerfile 生成 + docker build/push 执行器
 │   ├── registry_api.py     # Registry v2 客户端
-│   ├── ops.py              # 存储配置下发 + 容器重启/状态
+│   ├── ops.py              # 存储配置下发 + 容器重启/状态 + UI 探测
+│   ├── routes_access.py    # docker 拉取鉴权 / 仓库公开 / 品牌设置
 │   ├── routes_*.py         # 认证 / 用户 / 构建 / Registry / 设置 路由
 │   └── static/             # 前端 SPA（原生 JS，无构建依赖）
 └── data/                   # 运行时数据（自动创建）

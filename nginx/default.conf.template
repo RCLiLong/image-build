@@ -1,5 +1,10 @@
 # Wolfi Image Builder · 前端聚合（由 nginx 官方镜像 envsubst 渲染，变量：FRONT_DOMAIN）
-# 单端口聚合：/ 平台 · /v2 Registry API · /ui Registry 浏览器
+# 单端口聚合：/ 平台 · /v2 Registry API · /ui Registry 浏览器（可选组件）
+# 拉取鉴权：/v2/ 与 /ui/ 都经平台 /api/docker-auth 校验（docker login / 浏览器 Basic 登录）
+#
+# 说明：upstream 用「resolver + 变量」写法，容器启动时不解析主机名。
+# 这样 registry-ui（可选组件，默认不启动）缺失也不会导致 nginx 启动失败，
+# 运行期缺失时走 error_page → 优雅降级页面。
 server {
     listen 80;
     server_name ${FRONT_DOMAIN};
@@ -8,9 +13,13 @@ server {
     client_max_body_size 0;
     proxy_http_version 1.1;
 
+    # docker 内置 DNS
+    resolver 127.0.0.11 valid=10s ipv6=off;
+
     # ---------- 平台 Web ----------
     location / {
-        proxy_pass http://web:8000;
+        set $web_upstream http://web:8000;
+        proxy_pass $web_upstream;
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -18,9 +27,13 @@ server {
         proxy_set_header X-Forwarded-Host $http_host;
     }
 
-    # ---------- Docker Registry v2（push / pull / API）----------
+    # ---------- Docker Registry v2（需登录；标记公开的仓库匿名可拉）----------
     location /v2/ {
-        proxy_pass http://registry:5000;
+        auth_request /_docker_auth;
+        error_page 401 = @registry_unauthorized;
+
+        set $registry_upstream http://registry:5000;
+        proxy_pass $registry_upstream;
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -32,10 +45,38 @@ server {
         proxy_send_timeout 600s;
     }
 
-    # ---------- Registry UI（joxit，其静态资源为相对路径）----------
+    # 内部鉴权子请求 → 平台 /api/docker-auth（校验平台账号 / 公开仓库）
+    location = /_docker_auth {
+        internal;
+        set $auth_upstream http://web:8000;
+        proxy_pass $auth_upstream/api/docker-auth;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header X-Original-URI $request_uri;
+        proxy_set_header X-Original-Method $request_method;
+    }
+
+    location @registry_unauthorized {
+        default_type application/json;
+        add_header WWW-Authenticate 'Basic realm="Wolfi Registry"' always;
+        return 401 '{"errors":[{"code":"UNAUTHORIZED","message":"需要登录：docker login 本机地址 -u 平台用户名"}]}';
+    }
+
+    # ---------- Registry UI（可选组件，默认未启用）----------
     location /ui/ {
-        proxy_pass http://registry-ui:80/;
+        auth_request /_docker_auth;
+        error_page 401 = @registry_unauthorized;
+        error_page 500 502 503 504 = @ui_disabled;
+
+        rewrite ^/ui/(.*)$ /$1 break;
+        set $ui_upstream http://registry-ui:80;
+        proxy_pass $ui_upstream;
         proxy_set_header Host $http_host;
+    }
+
+    location @ui_disabled {
+        default_type text/html;
+        return 200 '<!doctype html><html><head><meta charset="utf-8"><title>Registry UI 未启用</title></head><body style="font-family:system-ui;padding:48px;color:#333;line-height:1.8"><h2>🪟 Registry UI 未启用</h2><p>该组件为可选组件，默认不启动。在服务器上执行：</p><pre style="background:#f4f5f8;padding:14px;border-radius:8px;display:inline-block">cd /persistent/server/wolfi-image-builder &amp;&amp; docker compose --profile ui up -d registry-ui</pre><p>启动后刷新本页即可。平台自带的「镜像仓库」页面无需此组件。</p></body></html>';
     }
 
     access_log off;

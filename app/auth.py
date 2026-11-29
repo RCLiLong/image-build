@@ -50,6 +50,16 @@ def create_token(user: dict) -> str:
 
 
 # ---------- FastAPI 依赖 ----------
+def verify_credentials(username: str, password: str) -> dict | None:
+    """校验用户名/口令（供 docker basic auth 与登录复用）。"""
+    user = db.get_user_by_name((username or "").strip())
+    if user is None or not user["enabled"]:
+        return None
+    if not verify_password(password or "", user["pw_hash"]):
+        return None
+    return user
+
+
 def get_current_user(
     creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
 ) -> dict:

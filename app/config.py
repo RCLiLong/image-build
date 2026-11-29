@@ -55,6 +55,8 @@ REGISTRY_INTERNAL = env("REGISTRY_INTERNAL", "http://registry:5000").rstrip("/")
 REGISTRY_PUSH_ADDR = env("REGISTRY_PUSH_ADDR", "localhost").rstrip("/")
 # Registry UI 展示地址；留空则前端自动使用 当前访问地址 + /ui/
 REGISTRY_UI_URL = env("REGISTRY_UI_URL", "").rstrip("/")
+# 平台内探测 Registry UI 容器是否启用（compose profile: ui）
+REGISTRY_UI_INTERNAL = env("REGISTRY_UI_INTERNAL", "http://registry-ui:80").rstrip("/")
 
 # ---- 平台托管的容器名（settings 页执行 docker restart 用）----
 REGISTRY_CONTAINER = env("REGISTRY_CONTAINER", "wolfi-builder-registry")

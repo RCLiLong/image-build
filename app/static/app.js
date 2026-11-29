@@ -128,14 +128,48 @@ function pushBadge(ps) {
   return `<span class="badge ${m.cls}">${esc(m.text)}</span>`;
 }
 
+/* ============================ 品牌（可定制） ============================ */
+const BRAND_FALLBACK = {
+  brand_title: "Wolfi 镜像构建平台",
+  brand_logo: "",
+  brand_background: "",
+  brand_contact_email: "",
+};
+
+function brand() {
+  return Object.assign({}, BRAND_FALLBACK, state.brand || {});
+}
+
+function brandLogoHtml(cls) {
+  const b = brand();
+  const klass = cls || "brand-logo";
+  if (b.brand_logo) {
+    return `<img class="${klass} img" src="${esc(b.brand_logo)}" alt="logo">`;
+  }
+  return `<span class="${klass}">🐺</span>`;
+}
+
+async function loadBranding() {
+  try {
+    state.brand = await api("/api/branding");
+  } catch (_e) {
+    state.brand = Object.assign({}, BRAND_FALLBACK);
+  }
+}
+
 /* ============================ 登录视图 ============================ */
 async function viewLogin(root) {
   stopPoll();
+  if (!state.brand) await loadBranding();
+  const b = brand();
+  const bgStyle = b.brand_background
+    ? `background-image:linear-gradient(rgba(244,245,248,.72),rgba(244,245,248,.86)),url('${esc(b.brand_background)}');background-size:cover;background-position:center;`
+    : "";
   root.innerHTML = `
-  <div class="login-bg">
+  <div class="login-bg" style="${bgStyle}">
     <div class="login-card">
-      <div class="brand-logo big">🐺</div>
-      <h1 class="login-title">Wolfi 镜像构建平台</h1>
+      ${brandLogoHtml("brand-logo big")}
+      <h1 class="login-title">${esc(b.brand_title)}</h1>
       <p class="login-sub">选择系统组件 · 一键 docker build · 推送私有 Registry</p>
       <form id="login-form" autocomplete="off">
         <label class="fld">
@@ -149,7 +183,11 @@ async function viewLogin(root) {
         <button class="btn primary block" type="submit" id="login-btn">登 录</button>
         <div class="login-err" id="login-err"></div>
       </form>
-      <p class="login-tip">账号由管理员在「用户管理」中分配 · 首次部署的默认账号见 README</p>
+      <p class="login-tip">账号由管理员在「用户管理」中分配${
+        b.brand_contact_email
+          ? ` · 联系：<a href="mailto:${esc(b.brand_contact_email)}">${esc(b.brand_contact_email)}</a>`
+          : " · 首次部署的默认账号见 README"
+      }</p>
     </div>
   </div>`;
 
@@ -197,11 +235,15 @@ function renderShell(root, active, crumb, contentHtml) {
   root.innerHTML = `
   <div class="layout">
     <aside class="sidebar">
-      <div class="brand-mini"><span class="brand-logo">🐺</span>Wolfi Builder</div>
+      <div class="brand-mini">${brandLogoHtml("brand-logo")} ${esc(brand().brand_title)}</div>
       <nav class="nav">${nav}</nav>
       <div class="sidebar-foot">
-        <a href="${esc(registryUiUrl())}"
-           target="_blank" rel="noopener">🪟 Registry UI</a>
+        ${state.cfg && state.cfg.ui_available
+          ? `<a href="${esc(registryUiUrl())}" target="_blank" rel="noopener">🪟 Registry UI</a>`
+          : `<span class="ui-off muted">🪟 Registry UI 未启用</span>`}
+        ${brand().brand_contact_email
+          ? `<div class="foot-mail"><a href="mailto:${esc(brand().brand_contact_email)}">${esc(brand().brand_contact_email)}</a></div>`
+          : ""}
       </div>
     </aside>
     <div class="main">
@@ -805,9 +847,15 @@ async function viewImages(root) {
       <span class="muted mono" id="reg-addr"></span>
       <button class="btn ghost small" id="reg-refresh">↻ 刷新</button>
     </div>
+    <p class="muted small-tip">
+      🔐 默认<b>所有镜像需登录才能拉取</b>：<code>docker login ${esc(pushAddr())}</code>（用平台账号）。
+      管理员可把仓库设为<b>公开</b>（匿名可拉，推送仍需登录）。
+    </p>
     <div id="reg-banner"></div>
     <table class="tbl" id="reg-tbl">
-      <thead><tr><th>镜像仓库</th><th>标签</th><th class="td-ops">操作</th></tr></thead>
+      <thead><tr>
+        <th>镜像仓库</th><th>访问</th><th>标签</th><th class="td-ops">操作</th>
+      </tr></thead>
       <tbody></tbody>
     </table>
   </div>`;
@@ -816,6 +864,7 @@ async function viewImages(root) {
   $("#reg-addr").textContent = pushAddr();
 
   const expanded = {};
+  let accessMap = {};
 
   async function load() {
     let banner = "";
@@ -827,13 +876,19 @@ async function viewImages(root) {
     } catch (_e) { /* 忽略 */ }
     $("#reg-banner").innerHTML = banner;
 
+    try {
+      const ac = await api("/api/repos-access");
+      accessMap = {};
+      (ac.items || []).forEach(it => { accessMap[it.name] = !!it.public; });
+    } catch (_e) { accessMap = {}; }
+
     let repos = [];
     try {
       const data = await api("/api/registry/repos");
       repos = data.repositories || [];
     } catch (err) {
       $("#reg-tbl tbody").innerHTML =
-        `<tr><td colspan="3" class="muted pad">${esc(err.message)}</td></tr>`;
+        `<tr><td colspan="4" class="muted pad">${esc(err.message)}</td></tr>`;
       return;
     }
 
@@ -841,10 +896,19 @@ async function viewImages(root) {
     tbody.innerHTML = repos.length ? repos.map(r => `
       <tr class="repo-row" data-repo="${esc(r)}">
         <td><code>${esc(r)}</code></td>
+        <td>
+          ${accessMap[r]
+            ? '<span class="badge st-ok">公开</span>'
+            : '<span class="badge st-muted">私有</span>'}
+          ${isAdmin
+            ? `<button class="btn ghost small act-vis" data-repo="${esc(r)}"
+                       data-on="${accessMap[r] ? 1 : 0}">${accessMap[r] ? "设为私有" : "设为公开"}</button>`
+            : ""}
+        </td>
         <td id="tags-${esc(r)}" class="td-tags">${expanded[r] ? '<span class="muted">加载中…</span>' : '<span class="muted">—</span>'}</td>
         <td class="td-ops"><button class="btn ghost small act-exp" data-repo="${esc(r)}">展开标签</button></td>
       </tr>`).join("") : `
-      <tr><td colspan="3" class="muted pad">
+      <tr><td colspan="4" class="muted pad">
         Registry 中还没有镜像 —— 去「镜像构建」构建第一个镜像吧</td></tr>`;
 
     $$(".act-exp", tbody).forEach(btn => btn.addEventListener("click", () => {
@@ -852,6 +916,17 @@ async function viewImages(root) {
       if (expanded[repo]) { delete expanded[repo]; load(); return; }
       expanded[repo] = true;
       loadTags(repo);
+    }));
+    $$(".act-vis", tbody).forEach(btn => btn.addEventListener("click", async () => {
+      const repo = btn.dataset.repo;
+      const makePublic = btn.dataset.on !== "1";
+      try {
+        await api(`/api/repos-access/${repo}`, {
+          method: "PUT", body: JSON.stringify({ public: makePublic }),
+        });
+        toast(makePublic ? `${repo} 已设为公开（匿名可拉取）` : `${repo} 已设为私有`);
+        load();
+      } catch (err) { toast(err.message, "err"); }
     }));
     Object.keys(expanded).forEach(r => { if (repos.includes(r)) loadTags(r); });
   }
@@ -862,12 +937,13 @@ async function viewImages(root) {
     try {
       const data = await api(`/api/registry/repos/${repo}/tags`);
       const tags = data.tags || [];
+      const loginHint = accessMap[repo] ? "" : `docker login ${pushAddr()} && `;
       cell.innerHTML = tags.length ? tags.map(t => `
         <div class="tag-line">
           <span class="chip mini static">${esc(t)}</span>
-          <code class="pull-cmd">docker pull ${esc(pushAddr() + "/" + repo + ":" + t)}</code>
+          <code class="pull-cmd">${esc(loginHint)}docker pull ${esc(pushAddr() + "/" + repo + ":" + t)}</code>
           <button class="btn ghost small act-copy"
-                  data-cmd="${esc(`docker pull ${pushAddr()}/${repo}:${t}`)}">复制</button>
+                  data-cmd="${esc(`${loginHint}docker pull ${pushAddr()}/${repo}:${t}`)}">复制</button>
           ${isAdmin
             ? `<button class="btn ghost small danger act-deltag"
                        data-repo="${esc(repo)}" data-tag="${esc(t)}">删除</button>` : ""}
@@ -1013,6 +1089,26 @@ async function viewUsers(root) {
 async function viewSettings(root) {
   const content = `
   <div class="card">
+    <h2 class="card-title">🎨 品牌设置（登录页 / 侧栏，保存后立即生效）</h2>
+    <div class="row">
+      <label class="fld grow"><span>品牌名称</span>
+        <input id="b-title" type="text" maxlength="80" placeholder="Wolfi 镜像构建平台">
+      </label>
+      <label class="fld grow"><span>联系邮箱（显示在登录页与侧栏）</span>
+        <input id="b-mail" type="text" placeholder="例如 ops@example.com">
+      </label>
+    </div>
+    <label class="fld"><span>Logo 图片地址（留空用默认 🐺 图标；支持 http(s) 或 data:image/base64）</span>
+      <input id="b-logo" type="text" placeholder="https://cdn.example.com/logo.png">
+    </label>
+    <label class="fld"><span>登录页背景图地址（留空用默认渐变）</span>
+      <input id="b-bg" type="text" placeholder="https://cdn.example.com/bg.jpg">
+    </label>
+    <button class="btn primary" id="b-save">保存品牌设置</button>
+    <span class="muted" id="b-saved"></span>
+  </div>
+
+  <div class="card">
     <h2 class="card-title">🌐 对外地址（保存后立即生效，无需重启）</h2>
     <p class="muted small-tip">
       配好你自己的域名/反向代理后，把对外的地址填到这里：
@@ -1031,6 +1127,15 @@ async function viewSettings(root) {
     </label>
     <button class="btn primary" id="s-save-addr">保存地址设置</button>
     <span class="muted" id="s-addr-saved"></span>
+    <p class="muted small-tip" style="margin-top:14px">
+      🔐 拉取鉴权：默认所有镜像<b>需要登录才能拉取</b>（用平台账号 <code>docker login</code>）；
+      管理员可在「镜像仓库」页把某个仓库设为<b>公开</b>（匿名可拉，推送仍需登录）。
+    </p>
+    <p class="muted small-tip">
+      🪟 Registry UI 为可选组件：当前
+      <b>${state.cfg && state.cfg.ui_available ? "已启用" : "未启用"}</b>
+      —— 启用命令：<code>docker compose --profile ui up -d registry-ui</code>
+    </p>
   </div>
 
   <div class="card">
@@ -1146,10 +1251,40 @@ async function viewSettings(root) {
       $("#s-ui").value = a.ui_url || "";
       $("#s-reg-addr-eff").textContent =
         `当前生效：${(s.effective || {}).registry_addr || "（未设置）"}`;
+
+      const b = brand();
+      $("#b-title").value = b.brand_title || "";
+      $("#b-mail").value = b.brand_contact_email || "";
+      $("#b-logo").value = b.brand_logo || "";
+      $("#b-bg").value = b.brand_background || "";
     } catch (err) {
       toast(err.message, "err");
     }
   }
+
+  $("#b-save").addEventListener("click", async () => {
+    const btn = $("#b-save");
+    btn.disabled = true;
+    try {
+      state.brand = await api("/api/branding", {
+        method: "PUT",
+        body: JSON.stringify({
+          brand_title: $("#b-title").value.trim(),
+          brand_contact_email: $("#b-mail").value.trim(),
+          brand_logo: $("#b-logo").value.trim(),
+          brand_background: $("#b-bg").value.trim(),
+        }),
+      });
+      $("#b-saved").textContent = "✓ 已保存";
+      setTimeout(() => { $("#b-saved").textContent = ""; }, 3000);
+      toast("品牌设置已保存");
+      render();  // 立即刷新侧栏品牌
+    } catch (err) {
+      toast(err.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
   function syncVisibility() {
     const s3 = $('input[name="st-backend"]:checked').value === "s3";
@@ -1278,6 +1413,7 @@ async function render() {
 window.addEventListener("hashchange", render);
 
 (async function boot() {
+  await loadBranding();
   if (state.token) {
     try { await loadMe(); } catch (_e) { /* 401 已处理，token 已清除 */ }
   }
