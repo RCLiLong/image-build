@@ -7,6 +7,9 @@ set -e
 CONF=/etc/docker/registry/config.yml
 ENV_FILE=/data/registry-config.env
 
+# registry:3 基座不带 /etc/docker/registry 目录，2.8 带兼容
+mkdir -p "$(dirname "$CONF")"
+
 BACKEND="filesystem"
 TRANSFER="relay"
 S3_ENDPOINT=""

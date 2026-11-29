@@ -111,6 +111,18 @@ docker pull <主机>:8080/myapp:latest
 3. 登录平台 → 「平台设置」→ Registry 对外地址填 `build.example.com`（同域名同端口时无需加端口）→ 保存；
 4. 之后界面上所有命令都是 `docker pull build.example.com/myapp:tag`，HTTPS 由你的代理层终结。
 
+> ⚠️ **如果域名走 Cloudflare（橙云 CDN 代理）：`docker push` 必挂**——CF 免费版对请求体有
+> ~100MB 上限、且对 docker 分块上传流会直接 reset（实测 `connection reset by peer`）。
+> 网页访问走 CF 没问题，但 **registry 的推拉必须绕过 CDN**。两种做法：
+>
+> - **方案 A（推荐）**：Cloudflare DNS 里把 `imagebuild.你的域名` 的代理状态改为
+>   **「仅 DNS」（灰云）**，让 docker 直连你的服务器；然后在 1Panel 给该站点申请
+>   **Let's Encrypt 证书**并开启 443（灰云后 CF 的 Flexible 模式不再适用，源站要有真证书）。
+> - **方案 B**：网页用橙云域名照常访问，另加一条**灰云**解析（如 `reg.example.com`）
+>   指向服务器，专门给 docker push/pull 用；「平台设置」里 Registry 对外地址填灰云域名。
+>
+> 在域名链路修好之前，服务器本机可随时用 `localhost:8080` 推拉（平台构建管道默认走它，零配置）。
+
 > 若把 Registry 单独挂到另一个域名（如 `reg.example.com` → 同一后端），在设置页把
 > Registry 对外地址填成 `reg.example.com` 即可。`FRONT_DOMAIN` 环境变量（.env）可让内置
 > nginx 校验 Host，一般留空（`_` 响应任意 Host）即可。
@@ -137,6 +149,16 @@ docker pull <主机>:8080/myapp:latest
 「应用并重启 Registry」：平台会生成 `./data/registry-config.env` 并自动 `docker restart`，
 入口脚本按配置重新生成 `config.yml`（S3 后端 + 可选 redirect 中间件）。
 **配置错误时页面会直接展示容器日志尾部**，便于排查；切回「本地磁盘」即可恢复。
+
+> **Cloudflare R2 用户必读**（内置 registry 已用 Distribution 3 基座，就是为了它）：
+> 1. **Endpoint 填账号级地址**：`https://<account_id>.r2.cloudflarestorage.com`
+>    （**不要**带 `/<bucket>` 路径，Cloudflare 控制台复制的 per-bucket 地址含 bucket 名，直接用会 503）；
+> 2. 勾选 **「兼容 MinIO / OSS / COS（force-path-style）」**；
+> 3. 大镜像推送曾报 `InvalidPart: All non-trailing parts must have the same length`
+>    ——这是 R2 对 multipart 的严格要求，distribution 2.8 的 S3 驱动不满足、官方只修了 v3
+>    （[distribution#3873](https://github.com/distribution/distribution/issues/3873)，
+>    [PR #4424](https://github.com/distribution/distribution/pull/4424)）。
+>    本项目的 registry 基座因此使用 **registry:3.1.2**。
 
 手工方式（等效）：编辑 `./data/registry-config.env`（`BACKEND=s3`、`TRANSFER=direct|relay`、
 `S3_*` 各项，见 `.env.example` 末尾示例）后执行 `docker restart wolfi-builder-registry`。
