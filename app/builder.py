@@ -42,6 +42,10 @@ def _rx(value, pattern: str, msg: str, max_len: int = 200) -> str:
 
 def clean_spec(spec) -> dict:
     """严格校验并归一化构建规格，返回安全 dict。"""
+    mode = getattr(spec, "mode", "form") or "form"
+    if mode not in ("form", "dockerfile"):
+        _fail("构建模式只能是 form 或 dockerfile")
+
     repo = _rx(
         spec.repo.strip().lower(),
         r"[a-z0-9]+([._/-][a-z0-9]+)*",
@@ -52,6 +56,10 @@ def clean_spec(spec) -> dict:
         spec.tag.strip(), r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}",
         "镜像 tag 格式不正确（字母数字开头，可含 . _ -）", 128,
     )
+
+    if mode == "dockerfile":
+        return _clean_dockerfile_spec(spec, repo, tag)
+
     base = _rx(
         spec.base_image.strip(), r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}",
         "基础镜像地址格式不正确", 200,
@@ -127,9 +135,40 @@ def clean_spec(spec) -> dict:
         _fail(f"label 最多 {config.MAX_LABELS} 个")
 
     return {
+        "mode": "form",
         "repo": repo, "tag": tag, "base_image": base, "packages": packages,
         "env": env, "ports": ports, "entrypoint": entrypoint, "cmd": cmd,
         "workdir": workdir, "user": user, "labels": labels, "push": bool(spec.push),
+    }
+
+
+def _clean_dockerfile_spec(spec, repo: str, tag: str) -> dict:
+    """自定义 Dockerfile 模式的校验。"""
+    text = (spec.dockerfile or "").replace("\r\n", "\n").replace("\r", "\n")
+    if not text.strip():
+        _fail("自定义 Dockerfile 不能为空")
+    if len(text) > config.MAX_DOCKERFILE_CHARS:
+        _fail(f"Dockerfile 过大（上限 {config.MAX_DOCKERFILE_CHARS // 1024} KB）")
+    if any(ord(c) < 9 for c in text):
+        _fail("Dockerfile 中不能包含控制字符")
+
+    # 第一条指令必须是 FROM（允许前导注释与空行）
+    first_instr = ""
+    for raw in text.split("\n"):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        first_instr = line.upper()
+        break
+    if not first_instr.startswith("FROM"):
+        _fail("自定义 Dockerfile 的第一条指令必须是 FROM")
+
+    return {
+        "mode": "dockerfile",
+        "dockerfile": text,
+        "repo": repo, "tag": tag, "base_image": "", "packages": [],
+        "env": {}, "ports": [], "entrypoint": [], "cmd": [],
+        "workdir": "", "user": "", "labels": {}, "push": bool(spec.push),
     }
 
 
@@ -227,21 +266,30 @@ def _canceled(build_id: int) -> bool:
     return row is not None and row["status"] == "canceled"
 
 
+def _docker_login_host(host: str, username: str, password: str, writer) -> bool:
+    """docker login 到指定仓库（外部第三方仓库 / 内部 registry 通用）。"""
+    try:
+        proc = subprocess.run(
+            ["docker", "login", host, "-u", username, "--password-stdin"],
+            input=password, capture_output=True, text=True, timeout=90,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip()[:200]
+            writer.add(f"[!] 登录仓库 {host} 失败：{detail}")
+            return False
+        writer.add(f"[i] 已登录镜像仓库：{host}")
+        return True
+    except (OSError, subprocess.TimeoutExpired) as e:  # noqa: BLE001
+        writer.add(f"[!] 登录仓库 {host} 异常：{e}")
+        return False
+
+
 def _service_login(push_addr: str, writer) -> None:
     """用内置服务账号登录 registry（拉取鉴权开启后推送也需要登录）。"""
     pwd = db.get_setting(db.SERVICE_PASS_KEY)
     if not pwd:
         return
-    try:
-        proc = subprocess.run(
-            ["docker", "login", push_addr, "-u", db.SERVICE_USER, "--password-stdin"],
-            input=pwd, capture_output=True, text=True, timeout=90,
-        )
-        if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout or "").strip()[:200]
-            writer.add(f"[!] docker login 失败（推送可能被拒绝）：{detail}")
-    except (OSError, subprocess.TimeoutExpired) as e:  # noqa: BLE001
-        writer.add(f"[!] docker login 异常：{e}")
+    _docker_login_host(push_addr, db.SERVICE_USER, pwd, writer)
 
 
 def _service_logout(push_addr: str) -> None:
@@ -261,7 +309,10 @@ def run_build(build_id: int) -> None:
 
     spec = json.loads(row["spec"])
     ts = db.now()
-    df_text = generate_dockerfile(spec, ts)
+    if spec.get("mode") == "dockerfile":
+        df_text = spec.get("dockerfile") or ""
+    else:
+        df_text = generate_dockerfile(spec, ts)
     db.execute(
         "UPDATE builds SET status='running', started_at=?, dockerfile=? WHERE id=?",
         (ts, df_text, build_id),
@@ -295,8 +346,14 @@ def run_build(build_id: int) -> None:
 
     try:
         writer.add(f"[i] 镜像：{full_tag}")
-        writer.add(f"[i] 基础镜像：{spec['base_image']}")
-        writer.add(f"[i] 组件：{', '.join(spec['packages']) if spec['packages'] else '（无）'}")
+        if spec.get("mode") == "dockerfile":
+            writer.add("[i] 使用自定义 Dockerfile")
+        else:
+            writer.add(f"[i] 基础镜像：{spec['base_image']}")
+            writer.add(f"[i] 组件：{', '.join(spec['packages']) if spec['packages'] else '（无）'}")
+        # 第三方镜像仓库凭据：拉取/构建外部基础镜像前先登录
+        for host, user, pwd in db.get_external_registries():
+            _docker_login_host(host, user, pwd, writer)
         writer.add("")
 
         # ---------- docker build ----------

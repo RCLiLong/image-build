@@ -74,10 +74,19 @@ docker compose up -d --build
 
 ## 二、构建一个镜像（操作流程）
 
+平台提供**三种**构建方式：
+
+| 方式 | 入口 | 说明 |
+| --- | --- | --- |
+| 🧱 表单生成 | 「镜像构建」 | 选组件 + 填运行配置，自动生成 Dockerfile |
+| 📝 自定义 Dockerfile | 「镜像构建」→ 顶部页签 | 直接写 Dockerfile（多阶段、COPY、复杂 RUN） |
+| 🔁 镜像转换 | 「镜像转换」 | 分析任意现有镜像，生成 Wolfi 等价 Dockerfile |
+
 1. 登录后进入「镜像构建」：
    - 填写**镜像仓库**（如 `myapp`）与 **Tag**（如 `latest`）；
    - 选择**基础镜像**：默认 `cgr.dev/chainguard/wolfi-base:latest`（官方源），
-     国内拉取不稳时可切换为 Docker Hub 源 `chainguard/wolfi-base:latest`，也支持自定义镜像；
+     国内拉取不稳时可切换为 Docker Hub 源 `chainguard/wolfi-base:latest`，也支持自定义镜像
+     （包括第三方私有仓库，见「第三方镜像仓库」）；
    - 在「常用组件推荐」里点击选择系统组件（bash / curl / git / tini / openssl / python-3.12…），
      也可以在搜索框里检索 Wolfi 全部 **16,000+ 软件包**，或直接手输包名（如 `nodejs-20`）。
 2. 可选展开「运行配置」：入口命令 ENTRYPOINT、启动参数 CMD、暴露端口、环境变量、
@@ -90,6 +99,48 @@ docker pull <主机>:8080/myapp:latest
 ```
 
 5. 每次构建都会**保留生成的 Dockerfile**（详情页可预览 / 下载），也可以「重新构建」。
+
+### 2.1 自定义 Dockerfile
+
+「镜像构建」页顶部切到 **📝 自定义 Dockerfile**，粘贴/编写完整 Dockerfile 即可构建：
+
+- 第一条指令必须是 `FROM`（注释与空行忽略）；上限 64 KB；
+- 产物仍按「仓库名 + Tag」推送，日志与详情页同样保留 Dockerfile；
+- 适合多阶段构建、`COPY` 业务文件、复杂 `RUN` 等场景。
+
+> 安全提醒：Dockerfile 会在构建机以 root 执行 —— 与平台本来的可信前提一致
+> （用户本就能选任意基础镜像和组件），请只给可信用户开账号。
+
+### 2.2 镜像转换（模仿现有镜像 → Wolfi）
+
+「🔁 镜像转换」页：输入任意镜像（`nginx:1.27-alpine`、`redis:7.2-alpine`、`ghcr.io/org/app:v1`…），
+点「分析镜像」后平台会：
+
+1. 自动 `docker pull`（私有仓库先用已配置凭据登录）；
+2. `docker image inspect` + `docker history` 提取 **ENTRYPOINT / CMD / ENV / EXPOSE /
+   WORKDIR / USER / Labels**，并探测源镜像发行版（alpine / debian / rhel / wolfi）；
+3. 按镜像名、入口命令、环境变量**推荐 Wolfi 组件**（nginx → `nginx-mainline`、
+   redis → `valkey-9.1`、python → `python-3.12`…），全部经真实包目录校验；
+4. 生成两种策略的 Dockerfile（预览框可继续编辑）：
+   - **包映射（推荐）**：`FROM wolfi-base` + `apk add` 等价组件 + 复制原镜像运行配置；
+   - **二进制拷贝**：`FROM <源镜像> AS src` + `COPY --from=src <路径>` 到 wolfi-base，
+     适合静态/自包含程序；
+5. 一键以「自定义 Dockerfile」方式提交构建。
+
+> 说明：镜像转换是**等价的 Wolfi 重建**，不是逐字节复刻 —— 原镜像里的业务文件、
+   自定义配置需要你补充 `COPY`/`RUN`（可在生成的 Dockerfile 里直接编辑）。
+
+### 2.3 第三方 container image 仓库
+
+「平台设置 → 🔐 第三方镜像仓库凭据」可配置任意 registry（Docker Hub、ghcr.io、quay.io、
+Harbor、阿里云 ACR……）：
+
+- 填 **仓库地址**（不带 `https://`，如 `ghcr.io` 或 `harbor.example.com:443`）+ 用户名 + 密码/Token；
+- 支持「测试登录」验证凭据；保存后**构建与镜像转换拉取外部镜像前会自动 `docker login`**；
+- 之后即可把**私有第三方镜像**当基础镜像/转换源镜像使用。
+
+> Docker Hub 官方镜像无需凭据；宿主机已有的 registry-mirrors 依然生效。
+
 
 ---
 

@@ -32,6 +32,12 @@ def total() -> int:
     return len(_PACKAGES)
 
 
+def exists(name: str) -> bool:
+    """包是否真实存在于 Wolfi 官方源索引中。"""
+    load()
+    return name in _BY_NAME
+
+
 def curated_list() -> list[dict]:
     """推荐组件（已验证存在于 Wolfi 源），按类别分组排序。"""
     cat_order = list(_CATS.keys())

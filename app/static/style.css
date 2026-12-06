@@ -294,6 +294,27 @@ code { font-family: var(--mono); font-size: 12.5px; background: #eef1f5; padding
 
 /* ---------- 平台设置 ---------- */
 .small-tip { font-size: 12.5px; margin: -6px 0 14px; }
+
+/* ---------- 模式切换 / 代码输入 ---------- */
+.mode-tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+.mode-tab {
+  padding: 9px 20px; border: 1.5px solid #d4dae3; background: #fff;
+  border-radius: 10px; font-size: 14px; cursor: pointer; font-family: inherit;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.mode-tab:hover { border-color: var(--amber); }
+.mode-tab.active {
+  background: var(--amber); border-color: var(--amber); color: #fff; font-weight: 600;
+}
+.code-input {
+  width: 100%; min-height: 300px; padding: 12px 14px;
+  font-family: var(--mono); font-size: 12.5px; line-height: 1.6;
+  border: 1px solid #d4dae3; border-radius: 8px; background: #fbfcfe;
+  color: var(--ink); resize: vertical; outline: none;
+}
+.code-input:focus { border-color: var(--amber); box-shadow: 0 0 0 3px rgba(217,119,6,.12); }
+.code-input.small { min-height: 96px; }
+
 .st-line {
   font-size: 13px; margin-bottom: 14px; padding: 9px 12px;
   background: #f7f9fc; border: 1px solid var(--line); border-radius: 8px;

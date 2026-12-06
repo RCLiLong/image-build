@@ -83,3 +83,74 @@ def apply_registry_storage(body: StorageIn, admin: dict = Depends(require_admin)
             "可在下方日志中查看报错，修正后重新应用；或切回「本地磁盘」恢复。"
         )
     return result
+
+
+# ---------------------------------------------------------------------------
+# 第三方镜像仓库凭据（拉取私有基础镜像用）
+# ---------------------------------------------------------------------------
+_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,250}(:[0-9]{1,5})?$")
+
+
+@router.get("/external-registries")
+def get_external(admin: dict = Depends(require_admin)):
+    return {"items": [
+        {"host": h, "username": u, "password": p}
+        for h, u, p in db.get_external_registries()
+    ]}
+
+
+@router.put("/external-registries")
+def put_external(body: dict, admin: dict = Depends(require_admin)):
+    items = body.get("items") or []
+    if not isinstance(items, list):
+        raise HTTPException(422, "items 必须是列表")
+    if len(items) > 20:
+        raise HTTPException(422, "最多配置 20 个第三方仓库")
+    clean = []
+    for it in items:
+        host = str((it or {}).get("host") or "").strip().lower()
+        user = str((it or {}).get("username") or "").strip()
+        pwd = str((it or {}).get("password") or "")
+        if not host and not user and not pwd:
+            continue
+        if not _HOST_RE.match(host):
+            raise HTTPException(422, f"仓库地址格式不正确：{host!r}（例如 ghcr.io 或 harbor.example.com:443）")
+        if not user:
+            raise HTTPException(422, f"{host} 缺少用户名")
+        if not pwd:
+            raise HTTPException(422, f"{host} 缺少密码/令牌")
+        if re.search(r"[\r\n\t]", user + pwd):
+            raise HTTPException(422, f"{host} 的凭据包含非法字符")
+        clean.append({"host": host, "username": user, "password": pwd})
+    db.set_external_registries(clean)
+    return {"ok": True, "items": clean}
+
+
+@router.post("/external-registries/test")
+def test_external(body: dict, admin: dict = Depends(require_admin)):
+    """用 docker login 验证一组凭据是否可用（不落盘，仅验证）。"""
+    host = str(body.get("host") or "").strip().lower()
+    user = str(body.get("username") or "").strip()
+    pwd = str(body.get("password") or "")
+    if not _HOST_RE.match(host):
+        raise HTTPException(422, "仓库地址格式不正确")
+    if not user or not pwd:
+        raise HTTPException(422, "需要用户名和密码/令牌")
+
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            ["docker", "login", host, "-u", user, "--password-stdin"],
+            input=pwd, capture_output=True, text=True, timeout=60,
+        )
+    except FileNotFoundError:
+        raise HTTPException(500, "未找到 docker CLI")
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "docker login 超时")
+
+    out = ((proc.stdout or "") + (proc.stderr or "")).strip()[-400:]
+    ok = proc.returncode == 0
+    if ok:
+        subprocess.run(["docker", "logout", host], capture_output=True, text=True, timeout=30)
+    return {"ok": ok, "detail": "登录成功" if ok else out, "host": host}

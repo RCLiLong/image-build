@@ -224,6 +224,7 @@ function renderShell(root, active, crumb, contentHtml) {
   const isAdmin = state.me && state.me.role === "admin";
   const navItems = [
     ["build", "🛠", "镜像构建"],
+    ["convert", "🔁", "镜像转换"],
     ["builds", "📜", "构建历史"],
     ["images", "📦", "镜像仓库"],
     ...(isAdmin ? [["users", "👥", "用户管理"], ["settings", "⚙️", "平台设置"]] : []),
@@ -310,8 +311,14 @@ const BASE_PRESETS = [
   ["__custom__", "自定义基础镜像…"],
 ];
 
-async function viewBuild(root) {
+async function viewBuild(root, presetMode) {
   const content = `
+  <div class="mode-tabs">
+    <button class="mode-tab ${presetMode === "dockerfile" ? "" : "active"}" data-mode="form">🧱 表单生成</button>
+    <button class="mode-tab ${presetMode === "dockerfile" ? "active" : ""}" data-mode="dockerfile">📝 自定义 Dockerfile</button>
+  </div>
+
+  <div id="form-pane">
   <div class="grid-2">
     <section class="card">
       <h2 class="card-title">🧱 构建目标</h2>
@@ -402,15 +409,42 @@ async function viewBuild(root) {
       </div>
     </div>
   </details>
+  </div>
+
+  <div id="df-pane" class="hidden">
+    <section class="card">
+      <h2 class="card-title">📝 自定义 Dockerfile</h2>
+      <p class="muted small-tip">
+        直接编写 Dockerfile（第一条指令必须是 <code>FROM</code>）。适合需要多阶段构建、
+        复制文件、复杂 RUN 的场景。仓库名 / Tag / 是否推送仍沿用上方设置。
+      </p>
+      <textarea id="f-dockerfile" class="code-input" spellcheck="false"
+        placeholder="FROM cgr.dev/chainguard/wolfi-base:latest&#10;RUN apk add --no-cache curl git&#10;COPY --from=... /app /app&#10;ENTRYPOINT [&quot;/app&quot;]"></textarea>
+    </section>
+  </div>
 
   <div class="submit-bar">
     <button class="btn primary big" id="btn-build">🚀 开始构建</button>
-    <span class="muted">将自动生成 Dockerfile → docker build → 推送 Registry</span>
+    <span class="muted" id="build-hint">将自动生成 Dockerfile → docker build → 推送 Registry</span>
   </div>`;
 
   const view = renderShell(root, "build", "镜像构建", content);
   const sel = [];
   const envRows = [];
+  let mode = presetMode === "dockerfile" ? "dockerfile" : "form";
+
+  /* ---- 模式切换 ---- */
+  function applyMode(next) {
+    mode = next;
+    $$(".mode-tab").forEach(b => b.classList.toggle("active", b.dataset.mode === next));
+    $("#form-pane").classList.toggle("hidden", next === "dockerfile");
+    $("#df-pane").classList.toggle("hidden", next !== "dockerfile");
+    $("#build-hint").textContent = next === "dockerfile"
+      ? "将直接使用你编写的 Dockerfile → docker build → 推送 Registry"
+      : "将自动生成 Dockerfile → docker build → 推送 Registry";
+  }
+  $$(".mode-tab").forEach(btn => btn.addEventListener("click", () => applyMode(btn.dataset.mode)));
+  applyMode(mode);
 
   /* ---- 预览 ---- */
   function refreshPreview() {
@@ -573,45 +607,63 @@ async function viewBuild(root) {
     if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/.test(tag))
       return toast("Tag 格式不正确", "err");
 
-    let base = $("#f-base").value;
-    if (base === "__custom__") {
-      base = $("#f-base-custom").value.trim();
-      if (!base) return toast("请填写自定义基础镜像地址", "err");
-    }
-
-    const env = {};
-    for (const r of envRows) {
-      const k = r.k.trim();
-      if (!k && !r.v.trim()) continue;
-      if (!k) return toast("存在未填写变量名的环境变量", "err");
-      if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k)) return toast(`环境变量名不合法：${k}`, "err");
-      env[k] = r.v;
-    }
-
-    const ports = $("#f-ports").value.split(/[,，\s]+/).map(s => parseInt(s, 10))
-      .filter(n => Number.isInteger(n) && n > 0 && n <= 65535);
-
-    let user = $("#f-user").value;
-    if (user === "__custom__") {
-      user = $("#f-user-custom").value.trim();
-      if (!user) user = "";
-    }
-
     const btn = $("#btn-build");
+    let payload;
+
+    if (mode === "dockerfile") {
+      const text = $("#f-dockerfile").value.replace(/\r\n/g, "\n");
+      if (!text.trim()) return toast("请填写 Dockerfile 内容", "err");
+      const firstInstr = text.split("\n").map(l => l.trim())
+        .filter(l => l && !l.startsWith("#"))[0] || "";
+      if (!firstInstr.toUpperCase().startsWith("FROM"))
+        return toast("Dockerfile 第一条指令必须是 FROM", "err");
+      payload = {
+        mode: "dockerfile", dockerfile: text, repo, tag,
+        push: $("#f-push").checked,
+      };
+    } else {
+      let base = $("#f-base").value;
+      if (base === "__custom__") {
+        base = $("#f-base-custom").value.trim();
+        if (!base) return toast("请填写自定义基础镜像地址", "err");
+      }
+
+      const env = {};
+      for (const r of envRows) {
+        const k = r.k.trim();
+        if (!k && !r.v.trim()) continue;
+        if (!k) return toast("存在未填写变量名的环境变量", "err");
+        if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k)) return toast(`环境变量名不合法：${k}`, "err");
+        env[k] = r.v;
+      }
+
+      const ports = $("#f-ports").value.split(/[,，\s]+/).map(s => parseInt(s, 10))
+        .filter(n => Number.isInteger(n) && n > 0 && n <= 65535);
+
+      let user = $("#f-user").value;
+      if (user === "__custom__") {
+        user = $("#f-user-custom").value.trim();
+        if (!user) user = "";
+      }
+
+      payload = {
+        mode: "form",
+        repo, tag, base_image: base,
+        packages: sel.slice(), env, ports,
+        entrypoint: $("#f-entry").value.trim().split(/\s+/).filter(Boolean),
+        cmd: $("#f-cmd").value.trim().split(/\s+/).filter(Boolean),
+        workdir: $("#f-workdir").value.trim(),
+        user, labels: {},
+        push: $("#f-push").checked,
+      };
+    }
+
     btn.disabled = true;
     btn.textContent = "提交构建请求…";
     try {
       const r = await api("/api/builds", {
         method: "POST",
-        body: JSON.stringify({
-          repo, tag, base_image: base,
-          packages: sel.slice(), env, ports,
-          entrypoint: $("#f-entry").value.trim().split(/\s+/).filter(Boolean),
-          cmd: $("#f-cmd").value.trim().split(/\s+/).filter(Boolean),
-          workdir: $("#f-workdir").value.trim(),
-          user, labels: {},
-          push: $("#f-push").checked,
-        }),
+        body: JSON.stringify(payload),
       });
       toast("构建任务已创建");
       location.hash = `#/builds/${r.id}`;
@@ -1085,6 +1137,295 @@ async function viewUsers(root) {
   load();
 }
 
+/* ============================ 镜像转换（模仿 → Wolfi） ============================ */
+const CONVERT_STRATEGIES = [
+  ["packages", "📦 包映射（推荐）", "wolfi-base + apk 安装等价组件，再复制原镜像的运行配置"],
+  ["copy", "📁 二进制拷贝", "多阶段：把原镜像里的程序文件 COPY 进 wolfi-base（适合单体二进制/静态程序）"],
+];
+
+async function viewConvert(root) {
+  const content = `
+  <div class="card">
+    <h2 class="card-title">🔁 模仿现有镜像 → Wolfi 基础镜像</h2>
+    <p class="muted small-tip">
+      输入任意镜像（如 <code>nginx:1.27-alpine</code>、<code>ghcr.io/org/app:v1</code>），平台会拉取并分析运行时配置，
+      生成一个以 <b>Wolfi</b> 为基础的等价 Dockerfile。私有仓库请先在「平台设置 → 第三方镜像仓库」配置凭据。
+    </p>
+    <div class="row">
+      <label class="fld grow"><span>源镜像地址</span>
+        <input id="cv-image" type="text" placeholder="例如 nginx:1.27-alpine 或 ghcr.io/org/app:v1">
+      </label>
+      <div class="fld" style="width:180px"><span>&nbsp;</span>
+        <button class="btn primary block" id="cv-analyze">🔍 分析镜像</button>
+      </div>
+    </div>
+    <div id="cv-status" class="muted"></div>
+  </div>
+
+  <div id="cv-result" class="hidden">
+    <div class="card">
+      <h2 class="card-title">📋 分析结果（可编辑后生成 Dockerfile）</h2>
+      <div class="st-line" id="cv-summary"></div>
+      <div class="row">
+        <label class="fld grow"><span>入口命令 ENTRYPOINT（空格分隔）</span>
+          <input id="cv-entry" type="text">
+        </label>
+        <label class="fld grow"><span>启动参数 CMD（空格分隔）</span>
+          <input id="cv-cmd" type="text">
+        </label>
+      </div>
+      <div class="row">
+        <label class="fld" style="width:200px"><span>暴露端口（逗号分隔）</span>
+          <input id="cv-ports" type="text">
+        </label>
+        <label class="fld grow"><span>工作目录</span>
+          <input id="cv-workdir" type="text">
+        </label>
+        <label class="fld" style="width:200px"><span>运行用户</span>
+          <input id="cv-user" type="text" placeholder="留空 = 继承">
+        </label>
+      </div>
+      <label class="fld"><span>环境变量（每行 K=V，已自动过滤 PATH 等宿主相关变量）</span>
+        <textarea id="cv-env" class="code-input small" spellcheck="false"></textarea>
+      </label>
+
+      <div class="fld"><span>生成策略</span>
+        <div class="radio-grid">
+          ${CONVERT_STRATEGIES.map(([v, label, desc], i) => `
+            <label class="radio-card">
+              <input type="radio" name="cv-strategy" value="${v}" ${i === 0 ? "checked" : ""}>
+              <b>${label}</b><span class="muted">${desc}</span>
+            </label>`).join("")}
+        </div>
+      </div>
+      <div id="cv-copy-box" class="hidden">
+        <label class="fld"><span>要拷贝的路径（每行一个，可带目标路径，如 <code>/usr/local/bin/app</code>）</span>
+          <textarea id="cv-copy-paths" class="code-input small" spellcheck="false"
+            placeholder="/usr/local/bin/app&#10;/etc/app/config.yaml"></textarea>
+        </label>
+      </div>
+
+      <div class="fld"><span>Wolfi 组件（推荐已预选，可增删）</span>
+        <div class="chips" id="cv-pkgs"></div>
+        <div class="search-line" style="margin-top:8px">
+          <input id="cv-pkg-search" type="text" placeholder="搜索 Wolfi 包后回车添加…">
+        </div>
+      </div>
+
+      <div class="submit-bar">
+        <button class="btn" id="cv-gen">🧾 生成 / 更新 Dockerfile</button>
+        <span class="muted" id="cv-gen-hint"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">🚀 构建这个 Wolfi 镜像</h2>
+      <div class="row">
+        <label class="fld grow"><span>镜像仓库</span>
+          <input id="cv-repo" type="text" placeholder="例如 myapp">
+        </label>
+        <label class="fld" style="width:140px"><span>Tag</span>
+          <input id="cv-tag" type="text" value="latest">
+        </label>
+        <div class="fld" style="width:auto"><span>&nbsp;</span>
+          <label class="check-line"><input type="checkbox" id="cv-push" checked><span>构建后推送</span></label>
+        </div>
+      </div>
+      <label class="fld"><span>Dockerfile（可继续手动编辑）</span>
+        <textarea id="cv-dockerfile" class="code-input" spellcheck="false"></textarea>
+      </label>
+      <div class="submit-bar">
+        <button class="btn primary big" id="cv-build">🚀 开始构建</button>
+        <span class="muted">以「自定义 Dockerfile」方式提交</span>
+      </div>
+    </div>
+  </div>`;
+
+  const view = renderShell(root, "convert", "镜像转换", content);
+  let srcImage = "";
+  let pkgs = [];
+
+  function renderPkgs() {
+    const box = $("#cv-pkgs");
+    box.innerHTML = pkgs.length
+      ? pkgs.map(n => `<span class="chip sel-chip">${esc(n)}<b class="chip-x" data-name="${esc(n)}">×</b></span>`).join("")
+      : '<span class="muted">（未选择组件）</span>';
+    $$(".chip-x", box).forEach(x => x.addEventListener("click", () => {
+      pkgs = pkgs.filter(p => p !== x.dataset.name);
+      renderPkgs();
+    }));
+  }
+  function addPkg(name) {
+    if (!pkgs.includes(name)) pkgs.push(name);
+    renderPkgs();
+  }
+
+  $("#cv-pkg-search").addEventListener("keydown", async (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const q = e.target.value.trim();
+    if (!q) return;
+    try {
+      const data = await api(`/api/packages?q=${encodeURIComponent(q)}&limit=1`);
+      const first = (data.items || [])[0];
+      if (first) { addPkg(first.name); e.target.value = ""; toast(`已添加 ${first.name}`); }
+      else toast("没有匹配的 Wolfi 包", "err");
+    } catch (err) { toast(err.message, "err"); }
+  });
+
+  $$('input[name="cv-strategy"]').forEach(r => r.addEventListener("change", () => {
+    const copy = $('input[name="cv-strategy"]:checked').value === "copy";
+    $("#cv-copy-box").classList.toggle("hidden", !copy);
+  }));
+
+  $("#cv-analyze").addEventListener("click", async () => {
+    const image = $("#cv-image").value.trim();
+    if (!image) return toast("请输入源镜像地址", "err");
+    const btn = $("#cv-analyze");
+    btn.disabled = true;
+    btn.textContent = "分析中…（首次需拉取镜像）";
+    $("#cv-status").textContent = "正在拉取并分析镜像，请稍候…";
+    try {
+      const r = await api("/api/inspect", { method: "POST", body: JSON.stringify({ image }) });
+      srcImage = r.image;
+      $("#cv-status").textContent = "";
+      $("#cv-result").classList.remove("hidden");
+
+      const c = r.config || {};
+      const d = r.distro || {};
+      const mb = (r.size / 1024 / 1024).toFixed(1);
+      $("#cv-summary").innerHTML =
+        `源镜像：<code>${esc(r.image)}</code> · ${esc(mb)} MB · ${esc(r.os)}/${esc(r.arch)}`
+        + ` · 发行版探测：<b>${esc(d.family || "unknown")}</b>`
+        + (d.evidence && d.evidence.length ? ` <span class="muted">（${esc(d.evidence[0])}）</span>` : "");
+
+      $("#cv-entry").value = (c.entrypoint || []).join(" ");
+      $("#cv-cmd").value = (c.cmd || []).join(" ");
+      $("#cv-ports").value = (c.ports || []).join(", ");
+      $("#cv-workdir").value = c.workdir || "";
+      $("#cv-user").value = c.user || "";
+
+      const skip = /^(PATH|HOME|HOSTNAME|LD_LIBRARY_PATH|PWD|TERM|SHLVL|_)$/;
+      $("#cv-env").value = Object.entries(c.env || {})
+        .filter(([k]) => !skip.test(k))
+        .map(([k, v]) => `${k}=${v}`).join("\n");
+
+      pkgs = (r.suggested_packages || []).map(p => p.name);
+      renderPkgs();
+      $("#cv-gen-hint").textContent = r.suggested_packages && r.suggested_packages.length
+        ? `已按源镜像推荐 ${r.suggested_packages.length} 个组件`
+        : "未自动识别组件，请手动添加";
+
+      const first = (c.entrypoint || [])[0] || (c.cmd || [])[0] || "";
+      if (first.startsWith("/")) $("#cv-copy-paths").value = first;
+      $("#cv-dockerfile").value = "";
+      toast("分析完成");
+    } catch (err) {
+      $("#cv-status").textContent = "";
+      toast(err.message, "err");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "🔍 分析镜像";
+    }
+  });
+
+  $("#cv-gen").addEventListener("click", () => {
+    const strategy = $('input[name="cv-strategy"]:checked').value;
+    const df = buildConvertedDockerfile({
+      srcImage, strategy,
+      entry: $("#cv-entry").value,
+      cmd: $("#cv-cmd").value,
+      ports: $("#cv-ports").value,
+      workdir: $("#cv-workdir").value.trim(),
+      user: $("#cv-user").value.trim(),
+      env: $("#cv-env").value,
+      packages: pkgs,
+      copyPaths: $("#cv-copy-paths").value,
+    });
+    $("#cv-dockerfile").value = df;
+    toast("Dockerfile 已生成");
+  });
+
+  $("#cv-build").addEventListener("click", async () => {
+    const repo = $("#cv-repo").value.trim();
+    const tag = $("#cv-tag").value.trim() || "latest";
+    const df = $("#cv-dockerfile").value;
+    if (!repo) return toast("请填写镜像仓库名", "err");
+    if (!/^[a-z0-9]+([._/-][a-z0-9]+)*$/.test(repo)) return toast("仓库名格式不正确", "err");
+    if (!df.trim()) return toast("请先生成 Dockerfile", "err");
+    try {
+      const r = await api("/api/builds", {
+        method: "POST",
+        body: JSON.stringify({
+          mode: "dockerfile", dockerfile: df, repo, tag, push: $("#cv-push").checked,
+        }),
+      });
+      toast("构建任务已创建");
+      location.hash = `#/builds/${r.id}`;
+    } catch (err) { toast(err.message, "err"); }
+  });
+
+  renderPkgs();
+}
+
+function buildConvertedDockerfile(o) {
+  const lines = [];
+  lines.push(`# 由 Wolfi Image Builder 生成 · 模仿镜像 ${o.srcImage || "(未指定)"}`);
+  lines.push("# 生成策略：" + (o.strategy === "copy" ? "二进制拷贝（多阶段）" : "包映射（apk 安装）"));
+  lines.push("");
+  if (o.strategy === "copy") {
+    lines.push(`FROM ${o.srcImage} AS src`);
+    lines.push("");
+  }
+  lines.push("FROM cgr.dev/chainguard/wolfi-base:latest");
+  if (o.packages.length) {
+    lines.push("");
+    lines.push("# --- Wolfi 组件 ---");
+    lines.push("RUN apk add --no-cache \\");
+    lines.push(o.packages.map(p => `    ${p} \\`).join("\n").replace(/ \\$/, ""));
+  }
+  if (o.strategy === "copy") {
+    const paths = (o.copyPaths || "").split("\n").map(s => s.trim()).filter(Boolean);
+    lines.push("");
+    lines.push("# --- 从源镜像拷贝程序文件 ---");
+    if (!paths.length) {
+      lines.push("# 注意：未填写拷贝路径，请补充，例如 COPY --from=src /usr/local/bin/app /usr/local/bin/app");
+    }
+    paths.forEach(p => {
+      const parts = p.split(/\s+/);
+      lines.push(parts.length > 1
+        ? `COPY --from=src ${parts[0]} ${parts[1]}`
+        : `COPY --from=src ${p} ${p}`);
+    });
+  }
+  const envLines = (o.env || "").split("\n").map(s => s.trim()).filter(Boolean);
+  if (envLines.length) {
+    lines.push("");
+    lines.push("# --- 环境变量 ---");
+    envLines.forEach(l => {
+      const i = l.indexOf("=");
+      if (i > 0) {
+        const k = l.slice(0, i).trim();
+        const v = l.slice(i + 1);
+        if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) {
+          lines.push(`ENV ${k}="${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\$/g, "\\$")}"`);
+        }
+      }
+    });
+  }
+  if (o.workdir) { lines.push(""); lines.push(`WORKDIR ${o.workdir}`); }
+  if (o.user) { lines.push(`USER ${o.user}`); }
+  const ports = (o.ports || "").split(/[,，\s]+/).map(s => parseInt(s, 10))
+    .filter(n => Number.isInteger(n) && n > 0 && n <= 65535);
+  if (ports.length) { lines.push(""); lines.push(`EXPOSE ${ports.join(" ")}`); }
+  const entry = (o.entry || "").split(/\s+/).filter(Boolean);
+  const cmd = (o.cmd || "").split(/\s+/).filter(Boolean);
+  if (entry.length) { lines.push(""); lines.push(`ENTRYPOINT ${JSON.stringify(entry)}`); }
+  if (cmd.length) { lines.push(`CMD ${JSON.stringify(cmd)}`); }
+  lines.push("");
+  return lines.join("\n");
+}
+
 /* ============================ 平台设置视图 ============================ */
 async function viewSettings(root) {
   const content = `
@@ -1106,6 +1447,31 @@ async function viewSettings(root) {
     </label>
     <button class="btn primary" id="b-save">保存品牌设置</button>
     <span class="muted" id="b-saved"></span>
+  </div>
+
+  <div class="card">
+    <h2 class="card-title">🔐 第三方镜像仓库凭据（拉取私有基础镜像）</h2>
+    <p class="muted small-tip">
+      配置后，构建与「镜像转换」拉取外部镜像前会自动 <code>docker login</code>。
+      支持 Docker Hub、ghcr.io、quay.io、Harbor、ACR 等任意 registry（地址不带 <code>https://</code>）。
+    </p>
+    <div id="ext-list"></div>
+    <div class="row" style="margin-top:10px">
+      <label class="fld grow"><span>仓库地址</span>
+        <input id="ext-host" type="text" placeholder="ghcr.io 或 harbor.example.com:443">
+      </label>
+      <label class="fld grow"><span>用户名</span>
+        <input id="ext-user" type="text" autocomplete="off" placeholder="robot 账号或邮箱">
+      </label>
+      <label class="fld grow"><span>密码 / Token</span>
+        <input id="ext-pass" type="password" autocomplete="off">
+      </label>
+      <div class="fld" style="width:auto"><span>&nbsp;</span>
+        <button class="btn ghost" id="ext-test">测试登录</button>
+        <button class="btn primary" id="ext-add">添加</button>
+      </div>
+    </div>
+    <span class="muted" id="ext-msg"></span>
   </div>
 
   <div class="card">
@@ -1262,6 +1628,80 @@ async function viewSettings(root) {
     }
   }
 
+  /* ---- 第三方镜像仓库凭据 ---- */
+  let extItems = [];
+
+  function renderExt() {
+    const box = $("#ext-list");
+    box.innerHTML = extItems.length ? extItems.map((it, i) => `
+      <div class="tag-line">
+        <code>${esc(it.host)}</code>
+        <span class="muted">${esc(it.username)}</span>
+        <span class="muted">${esc("•".repeat(Math.min(8, (it.password || "").length)))}</span>
+        <button class="btn ghost small danger ext-del" data-i="${i}">移除</button>
+      </div>`).join("")
+      : '<span class="muted">尚未配置第三方仓库（拉取公开镜像无需配置）</span>';
+    $$(".ext-del", box).forEach(b => b.addEventListener("click", async () => {
+      const next = extItems.filter((_, j) => j !== +b.dataset.i);
+      try {
+        const r = await api("/api/settings/external-registries", {
+          method: "PUT", body: JSON.stringify({ items: next }),
+        });
+        extItems = r.items || [];
+        renderExt();
+        toast("已移除");
+      } catch (err) { toast(err.message, "err"); }
+    }));
+  }
+
+  async function loadExt() {
+    try {
+      const r = await api("/api/settings/external-registries");
+      extItems = r.items || [];
+    } catch (_e) { extItems = []; }
+    renderExt();
+  }
+
+  $("#ext-add").addEventListener("click", async () => {
+    const host = $("#ext-host").value.trim().toLowerCase();
+    const username = $("#ext-user").value.trim();
+    const password = $("#ext-pass").value;
+    if (!host || !username || !password) return toast("请填写仓库地址、用户名和密码", "err");
+    try {
+      const r = await api("/api/settings/external-registries", {
+        method: "PUT",
+        body: JSON.stringify({ items: [...extItems.filter(i => i.host !== host),
+                                    { host, username, password }] }),
+      });
+      extItems = r.items || [];
+      renderExt();
+      $("#ext-host").value = ""; $("#ext-user").value = ""; $("#ext-pass").value = "";
+      $("#ext-msg").textContent = "✓ 已保存";
+      setTimeout(() => { $("#ext-msg").textContent = ""; }, 3000);
+      toast(`已添加 ${host}`);
+    } catch (err) { toast(err.message, "err"); }
+  });
+
+  $("#ext-test").addEventListener("click", async () => {
+    const host = $("#ext-host").value.trim().toLowerCase();
+    const username = $("#ext-user").value.trim();
+    const password = $("#ext-pass").value;
+    if (!host || !username || !password) return toast("请填写完整后再测试", "err");
+    $("#ext-msg").textContent = "正在测试登录…";
+    try {
+      const r = await api("/api/settings/external-registries/test", {
+        method: "POST", body: JSON.stringify({ host, username, password }),
+      });
+      $("#ext-msg").textContent = r.ok ? "✓ 登录成功" : "✗ " + (r.detail || "登录失败");
+      toast(r.ok ? "登录成功" : "登录失败", r.ok ? "info" : "err");
+    } catch (err) {
+      $("#ext-msg").textContent = "✗ " + err.message;
+      toast(err.message, "err");
+    }
+  });
+
+  loadExt();
+
   $("#b-save").addEventListener("click", async () => {
     const btn = $("#b-save");
     btn.disabled = true;
@@ -1390,6 +1830,7 @@ async function render() {
   const page = parts[0] || "build";
 
   if (page === "build") return viewBuild(root);
+  if (page === "convert") return viewConvert(root);
   if (page === "builds" && parts[1]) return viewBuildDetail(root, parseInt(parts[1], 10));
   if (page === "builds") return viewBuilds(root);
   if (page === "images") return viewImages(root);

@@ -10,6 +10,7 @@ from . import auth, builder, config, db, packages
 from .routes_access import router as access_router
 from .routes_auth import config_router, router as auth_router
 from .routes_builds import router as builds_router
+from .routes_inspect import router as inspect_router
 from .routes_registry import router as registry_router
 from .routes_settings import router as settings_router
 from .routes_users import router as users_router
@@ -38,6 +39,7 @@ app.include_router(builds_router)
 app.include_router(registry_router)
 app.include_router(settings_router)
 app.include_router(access_router)
+app.include_router(inspect_router)
 
 
 @app.get("/api/health")

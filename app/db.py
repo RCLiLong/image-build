@@ -1,4 +1,5 @@
 """SQLite 存储（用户 + 构建记录），线程安全（单连接 + 全局锁）。"""
+import json
 import sqlite3
 import threading
 from datetime import datetime
@@ -220,6 +221,40 @@ def effective_platform_url() -> str:
 
 def effective_ui_url() -> str:
     return (get_setting("ui_url") or "").strip()
+
+
+# ---------- 第三方镜像仓库凭据 ----------
+EXTERNAL_KEY = "external_registries"
+
+
+def get_external_registries() -> list[tuple[str, str, str]]:
+    """[(host, username, password), ...]"""
+    raw = get_setting(EXTERNAL_KEY) or "[]"
+    try:
+        items = json.loads(raw)
+    except (ValueError, TypeError):
+        return []
+    out = []
+    for it in items if isinstance(items, list) else []:
+        if not isinstance(it, dict):
+            continue
+        host = str(it.get("host") or "").strip()
+        user = str(it.get("username") or "").strip()
+        pwd = str(it.get("password") or "")
+        if host and user and pwd:
+            out.append((host, user, pwd))
+    return out
+
+
+def set_external_registries(items: list[dict]) -> None:
+    clean = []
+    for it in items:
+        clean.append({
+            "host": str(it.get("host") or "").strip(),
+            "username": str(it.get("username") or "").strip(),
+            "password": str(it.get("password") or ""),
+        })
+    set_setting(EXTERNAL_KEY, json.dumps(clean, ensure_ascii=False))
 
 
 # ---------- 构建 ----------

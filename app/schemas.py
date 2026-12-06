@@ -30,11 +30,17 @@ class UserPatchIn(BaseModel):
 
 
 class BuildSpecIn(BaseModel):
-    """构建规格：宽松类型 + 在 builder.clean_spec 中做逐字段严格校验。"""
+    """构建规格：宽松类型 + 在 builder.clean_spec 中做逐字段严格校验。
 
+    mode=form       → 按表单字段自动生成 Dockerfile
+    mode=dockerfile → 直接使用 dockerfile 字段内容（自定义 Dockerfile）
+    """
+
+    mode: Literal["form", "dockerfile"] = "form"
+    dockerfile: str = ""
     repo: str = Field(max_length=200)
     tag: str = Field(default="latest", max_length=140)
-    base_image: str = Field(max_length=250)
+    base_image: str = Field(default="", max_length=250)
     packages: list[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
     ports: list[int] = Field(default_factory=list)
