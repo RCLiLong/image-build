@@ -410,7 +410,7 @@ def run_build(build_id: int) -> None:
         writer.add("")
         writer.add("[✓] 镜像构建成功")
 
-        # ---------- docker push ----------
+        # ---------- docker push（失败自动重试一次）----------
         if not spec["push"]:
             set_push("skipped")
             writer.add("[i] 未启用推送（镜像保留在构建机本地）")
@@ -420,27 +420,37 @@ def run_build(build_id: int) -> None:
             push_addr = db.effective_registry_addr()
             _service_login(push_addr, writer)
             push_cmd = ["docker", "push", full_tag]
-            writer.add("$ " + " ".join(push_cmd))
-            try:
-                push_proc = subprocess.Popen(
+
+            def _run_push() -> int:
+                writer.add("$ " + " ".join(push_cmd))
+                proc_ = subprocess.Popen(
                     push_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, bufsize=1,
                 )
                 with PROCS_LOCK:
-                    PROCS[build_id] = push_proc
-                assert push_proc.stdout is not None
-                for raw in push_proc.stdout:
+                    PROCS[build_id] = proc_
+                assert proc_.stdout is not None
+                for raw in proc_.stdout:
                     writer.add(raw.rstrip("\n"))
-                push_proc.wait()
+                proc_.wait()
                 with PROCS_LOCK:
                     PROCS.pop(build_id, None)
-                if push_proc.returncode == 0:
+                return proc_.returncode
+
+            try:
+                rc = _run_push()
+                # 多架构 index / 网络抖动等偶发失败：重试一次通常可恢复
+                if rc != 0 and not _canceled(build_id):
+                    writer.add("[i] 推送失败，5 秒后重试一次…")
+                    time.sleep(5)
+                    rc = _run_push()
+                if rc == 0:
                     set_push("ok")
                     writer.add(f"[✓] 已推送到 Registry：{full_tag}")
                 else:
                     set_push("failed")
                     writer.add(
-                        f"[!] 推送失败（退出码 {push_proc.returncode}）。"
+                        f"[!] 推送失败（退出码 {rc}）。"
                         f"镜像仍保留在构建机本地，可排查后手动推送：docker push {full_tag}"
                     )
             except FileNotFoundError:

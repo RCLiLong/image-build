@@ -313,6 +313,26 @@ const BASE_PRESETS = [
 
 async function viewBuild(root, presetMode) {
   const content = `
+  <section class="card">
+    <h2 class="card-title">🎯 构建目标（两种模式共用）</h2>
+    <div class="row">
+      <label class="fld grow"><span>镜像仓库（名称）</span>
+        <input id="f-repo" type="text" placeholder="例如 myapp / team/toolbox" value="">
+      </label>
+      <label class="fld" style="width:150px"><span>Tag</span>
+        <input id="f-tag" type="text" value="latest">
+      </label>
+      <div class="fld" style="width:auto"><span>&nbsp;</span>
+        <label class="check-line"><input type="checkbox" id="f-push" checked>
+          <span>构建后推送</span></label>
+      </div>
+    </div>
+    <div class="hint preview">
+      构建产物：<code id="f-preview"></code>
+      <span class="muted" id="f-push-note"></span>
+    </div>
+  </section>
+
   <div class="mode-tabs">
     <button class="mode-tab ${presetMode === "dockerfile" ? "" : "active"}" data-mode="form">🧱 表单生成</button>
     <button class="mode-tab ${presetMode === "dockerfile" ? "active" : ""}" data-mode="dockerfile">📝 自定义 Dockerfile</button>
@@ -321,19 +341,7 @@ async function viewBuild(root, presetMode) {
   <div id="form-pane">
   <div class="grid-2">
     <section class="card">
-      <h2 class="card-title">🧱 构建目标</h2>
-      <div class="row">
-        <label class="fld grow"><span>镜像仓库（名称）</span>
-          <input id="f-repo" type="text" placeholder="例如 myapp / team/toolbox" value="">
-        </label>
-        <label class="fld" style="width:140px"><span>Tag</span>
-          <input id="f-tag" type="text" value="latest">
-        </label>
-      </div>
-      <div class="hint preview">
-        构建产物：<code id="f-preview"></code>
-        <span class="muted" id="f-push-note"></span>
-      </div>
+      <h2 class="card-title">🧱 基础镜像</h2>
       <label class="fld"><span>基础镜像（Wolfi）</span>
         <select id="f-base">
           ${BASE_PRESETS.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("")}
@@ -341,12 +349,9 @@ async function viewBuild(root, presetMode) {
         <input id="f-base-custom" type="text" class="hidden"
                placeholder="完整镜像地址，例如 registry.local/base/wolfi:latest">
       </label>
-      <label class="fld"><span>构建完成后自动推送到本地 Registry</span>
-        <span class="check-line">
-          <input type="checkbox" id="f-push" checked>
-          <span>推送（镜像存入内置 registry 仓库，便于其他机器拉取）</span>
-        </span>
-      </label>
+      <p class="muted small-tip" style="margin:0">
+        从第三方私有仓库拉取基础镜像，请先在「平台设置 → 第三方镜像仓库凭据」里配置。
+      </p>
     </section>
 
     <section class="card">
@@ -415,11 +420,22 @@ async function viewBuild(root, presetMode) {
     <section class="card">
       <h2 class="card-title">📝 自定义 Dockerfile</h2>
       <p class="muted small-tip">
-        直接编写 Dockerfile（第一条指令必须是 <code>FROM</code>）。适合需要多阶段构建、
-        复制文件、复杂 RUN 的场景。仓库名 / Tag / 是否推送仍沿用上方设置。
+        直接编写 Dockerfile（第一条指令必须是 <code>FROM</code>）。适合多阶段构建、
+        复制文件、复杂 RUN 的场景。仓库名 / Tag / 推送沿用上方「构建目标」。
+        每次构建后会自动存入你的历史，下次可一键载入。
       </p>
+
+      <details class="pkg-sec" id="df-history-box" open>
+        <summary>🕘 我的历史 Dockerfile（点击载入）</summary>
+        <div id="df-history" class="curated-box"><div class="muted">加载中…</div></div>
+      </details>
+
       <textarea id="f-dockerfile" class="code-input" spellcheck="false"
         placeholder="FROM cgr.dev/chainguard/wolfi-base:latest&#10;RUN apk add --no-cache curl git&#10;COPY --from=... /app /app&#10;ENTRYPOINT [&quot;/app&quot;]"></textarea>
+      <div class="submit-bar" style="margin-top:10px">
+        <button class="btn ghost small" id="df-save">💾 存入历史</button>
+        <span class="muted" id="df-msg"></span>
+      </div>
     </section>
   </div>
 
@@ -434,6 +450,8 @@ async function viewBuild(root, presetMode) {
   let mode = presetMode === "dockerfile" ? "dockerfile" : "form";
 
   /* ---- 模式切换 ---- */
+  let dfHistoryLoaded = false;
+
   function applyMode(next) {
     mode = next;
     $$(".mode-tab").forEach(b => b.classList.toggle("active", b.dataset.mode === next));
@@ -442,7 +460,67 @@ async function viewBuild(root, presetMode) {
     $("#build-hint").textContent = next === "dockerfile"
       ? "将直接使用你编写的 Dockerfile → docker build → 推送 Registry"
       : "将自动生成 Dockerfile → docker build → 推送 Registry";
+    if (next === "dockerfile" && !dfHistoryLoaded) {
+      dfHistoryLoaded = true;
+      loadDfHistory();
+    }
   }
+
+  /* ---- 自定义 Dockerfile 历史 ---- */
+  async function loadDfHistory() {
+    try {
+      const data = await api("/api/dockerfiles/history?limit=20");
+      const items = data.items || [];
+      $("#df-history").innerHTML = items.length ? items.map(it => `
+        <div class="tag-line">
+          <code>${esc((it.repo || "?") + ":" + (it.tag || "latest"))}</code>
+          <span class="muted">${esc(it.created_at || "")} · ${it.lines} 行</span>
+          <span class="muted mono">${esc(it.first_from || "")}</span>
+          <button class="btn ghost small df-load" data-id="${it.id}">载入</button>
+          <button class="btn ghost small danger df-del" data-id="${it.id}">删除</button>
+        </div>`).join("")
+        : '<span class="muted">还没有历史（构建过自定义 Dockerfile 会自动记录）</span>';
+
+      $$(".df-load").forEach(b => b.addEventListener("click", async () => {
+        try {
+          const it = await api(`/api/dockerfiles/history/${b.dataset.id}`);
+          $("#f-dockerfile").value = it.content || "";
+          if (it.repo) $("#f-repo").value = it.repo;
+          if (it.tag) $("#f-tag").value = it.tag;
+          refreshPreview();
+          toast("已载入历史 Dockerfile");
+        } catch (err) { toast(err.message, "err"); }
+      }));
+      $$(".df-del").forEach(b => b.addEventListener("click", async () => {
+        if (!confirm("确定删除这条历史 Dockerfile？")) return;
+        try {
+          await api(`/api/dockerfiles/history/${b.dataset.id}`, { method: "DELETE" });
+          loadDfHistory();
+          toast("已删除");
+        } catch (err) { toast(err.message, "err"); }
+      }));
+    } catch (err) {
+      $("#df-history").innerHTML = `<span class="muted">⚠ ${esc(err.message)}</span>`;
+    }
+  }
+
+  $("#df-save").addEventListener("click", async () => {
+    const content = $("#f-dockerfile").value;
+    if (!content.trim()) return toast("Dockerfile 为空", "err");
+    try {
+      await api("/api/dockerfiles/history", {
+        method: "POST",
+        body: JSON.stringify({
+          content,
+          repo: $("#f-repo").value.trim(),
+          tag: $("#f-tag").value.trim(),
+        }),
+      });
+      $("#df-msg").textContent = "✓ 已存入历史";
+      setTimeout(() => { $("#df-msg").textContent = ""; }, 3000);
+      loadDfHistory();
+    } catch (err) { toast(err.message, "err"); }
+  });
   $$(".mode-tab").forEach(btn => btn.addEventListener("click", () => applyMode(btn.dataset.mode)));
   applyMode(mode);
 
@@ -899,10 +977,6 @@ async function viewImages(root) {
       <span class="muted mono" id="reg-addr"></span>
       <button class="btn ghost small" id="reg-refresh">↻ 刷新</button>
     </div>
-    <p class="muted small-tip">
-      🔐 默认<b>所有镜像需登录才能拉取</b>：<code>docker login ${esc(pushAddr())}</code>（用平台账号）。
-      管理员可把仓库设为<b>公开</b>（匿名可拉，推送仍需登录）。
-    </p>
     <div id="reg-banner"></div>
     <table class="tbl" id="reg-tbl">
       <thead><tr>
@@ -989,13 +1063,12 @@ async function viewImages(root) {
     try {
       const data = await api(`/api/registry/repos/${repo}/tags`);
       const tags = data.tags || [];
-      const loginHint = accessMap[repo] ? "" : `docker login ${pushAddr()} && `;
       cell.innerHTML = tags.length ? tags.map(t => `
         <div class="tag-line">
           <span class="chip mini static">${esc(t)}</span>
-          <code class="pull-cmd">${esc(loginHint)}docker pull ${esc(pushAddr() + "/" + repo + ":" + t)}</code>
+          <code class="pull-cmd">docker pull ${esc(pushAddr() + "/" + repo + ":" + t)}</code>
           <button class="btn ghost small act-copy"
-                  data-cmd="${esc(`${loginHint}docker pull ${pushAddr()}/${repo}:${t}`)}">复制</button>
+                  data-cmd="${esc(`docker pull ${pushAddr()}/${repo}:${t}`)}">复制</button>
           ${isAdmin
             ? `<button class="btn ghost small danger act-deltag"
                        data-repo="${esc(repo)}" data-tag="${esc(t)}">删除</button>` : ""}

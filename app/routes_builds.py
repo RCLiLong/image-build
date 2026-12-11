@@ -45,8 +45,56 @@ def create_build(spec: BuildSpecIn, user: dict = Depends(auth.get_current_user))
             "[i] 已加入构建队列…\n", db.now(),
         ),
     )
+    # 自定义 Dockerfile：自动记入该用户的历史，便于下次复用
+    if cleaned.get("mode") == "dockerfile" and cleaned.get("dockerfile"):
+        try:
+            db.save_dockerfile_history(user["id"], user["username"],
+                                       cleaned["repo"], cleaned["tag"],
+                                       cleaned["dockerfile"])
+        except Exception:  # noqa: BLE001  历史保存失败不应阻断构建
+            pass
     builder.submit_build(build_id)
     return {"id": build_id, "repo": cleaned["repo"], "tag": cleaned["tag"]}
+
+
+# ---------------------------------------------------------------------------
+# 自定义 Dockerfile 历史（按用户隔离）
+# ---------------------------------------------------------------------------
+df_router = APIRouter(prefix="/api/dockerfiles", tags=["dockerfiles"])
+
+
+@df_router.get("/history")
+def df_history(limit: int = 20, user: dict = Depends(auth.get_current_user)):
+    return {"items": db.list_dockerfile_history(user["id"], limit)}
+
+
+@df_router.get("/history/{entry_id}")
+def df_history_get(entry_id: int, user: dict = Depends(auth.get_current_user)):
+    row = db.get_dockerfile_history(entry_id, user["id"])
+    if row is None:
+        raise HTTPException(status_code=404, detail="历史记录不存在")
+    return row
+
+
+@df_router.post("/history")
+def df_history_save(body: dict, user: dict = Depends(auth.get_current_user)):
+    content = str(body.get("content") or "")
+    if not content.strip():
+        raise HTTPException(status_code=422, detail="Dockerfile 内容不能为空")
+    if len(content) > config.MAX_DOCKERFILE_CHARS:
+        raise HTTPException(status_code=422, detail="Dockerfile 过大")
+    entry_id = db.save_dockerfile_history(
+        user["id"], user["username"],
+        str(body.get("repo") or ""), str(body.get("tag") or ""), content,
+    )
+    return {"ok": True, "id": entry_id}
+
+
+@df_router.delete("/history/{entry_id}")
+def df_history_delete(entry_id: int, user: dict = Depends(auth.get_current_user)):
+    if not db.delete_dockerfile_history(entry_id, user["id"]):
+        raise HTTPException(status_code=404, detail="历史记录不存在")
+    return {"ok": True}
 
 
 def _load_build_or_forbid(build_id: int, user: dict) -> dict:

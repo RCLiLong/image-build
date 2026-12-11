@@ -80,6 +80,18 @@ CREATE TABLE IF NOT EXISTS repo_access(
     is_public  INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS dockerfile_history(
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER NOT NULL,
+    username     TEXT NOT NULL,
+    repo         TEXT NOT NULL DEFAULT '',
+    tag          TEXT NOT NULL DEFAULT '',
+    content      TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    UNIQUE(user_id, content_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_df_hist_user ON dockerfile_history(user_id);
 CREATE INDEX IF NOT EXISTS idx_builds_user ON builds(user_id);
 CREATE INDEX IF NOT EXISTS idx_builds_status ON builds(status);
 """
@@ -152,6 +164,87 @@ def set_repo_public(name: str, public: bool) -> None:
 
 def get_repo_access_map() -> dict[str, bool]:
     return {r["name"]: bool(r["is_public"]) for r in query("SELECT name, is_public FROM repo_access")}
+
+
+# ---------- 自定义 Dockerfile 历史 ----------
+DF_HISTORY_KEEP = 30
+
+
+def save_dockerfile_history(user_id: int, username: str, repo: str, tag: str,
+                            content: str) -> int:
+    """同一用户相同内容只保留一条（更新 repo/tag/时间）；每人最多保留 30 条。"""
+    import hashlib
+
+    content = (content or "").replace("\r\n", "\n")
+    content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    existing = query_one(
+        "SELECT id FROM dockerfile_history WHERE user_id=? AND content_hash=?",
+        (user_id, content_hash),
+    )
+    if existing:
+        execute(
+            "UPDATE dockerfile_history SET repo=?, tag=?, created_at=? WHERE id=?",
+            (repo, tag, now(), existing["id"]),
+        )
+        return int(existing["id"])
+
+    new_id = execute(
+        "INSERT INTO dockerfile_history(user_id, username, repo, tag, content, "
+        "content_hash, created_at) VALUES(?,?,?,?,?,?,?)",
+        (user_id, username, repo, tag, content, content_hash, now()),
+    )
+    # 裁剪：仅保留最近 N 条
+    rows = query(
+        "SELECT id FROM dockerfile_history WHERE user_id=? ORDER BY id DESC",
+        (user_id,),
+    )
+    for r in rows[DF_HISTORY_KEEP:]:
+        execute("DELETE FROM dockerfile_history WHERE id=?", (r["id"],))
+    return int(new_id)
+
+
+def list_dockerfile_history(user_id: int, limit: int = 20) -> list[dict]:
+    rows = query(
+        "SELECT id, repo, tag, content, created_at FROM dockerfile_history "
+        "WHERE user_id=? ORDER BY id DESC LIMIT ?",
+        (user_id, max(1, min(limit, 100))),
+    )
+    out = []
+    for r in rows:
+        content = r["content"] or ""
+        first_from = ""
+        for line in content.split("\n"):
+            s = line.strip()
+            if s.upper().startswith("FROM"):
+                first_from = s
+                break
+        out.append({
+            "id": r["id"],
+            "repo": r["repo"],
+            "tag": r["tag"],
+            "created_at": r["created_at"],
+            "size": len(content),
+            "lines": content.count("\n") + 1,
+            "first_from": first_from,
+        })
+    return out
+
+
+def get_dockerfile_history(entry_id: int, user_id: int) -> dict | None:
+    return query_one(
+        "SELECT id, repo, tag, content, created_at FROM dockerfile_history "
+        "WHERE id=? AND user_id=?",
+        (entry_id, user_id),
+    )
+
+
+def delete_dockerfile_history(entry_id: int, user_id: int) -> bool:
+    row = get_dockerfile_history(entry_id, user_id)
+    if row is None:
+        return False
+    execute("DELETE FROM dockerfile_history WHERE id=? AND user_id=?",
+            (entry_id, user_id))
+    return True
 
 
 # ---------- 品牌设置 ----------
